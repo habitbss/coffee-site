@@ -293,6 +293,75 @@ def _pools(base: dict) -> tuple[list, list, list]:
 _stats_cache: dict[str, tuple[float, dict]] = {}
 
 
+FEATS = ["地铁800", "写字楼800", "商场800", "酒店800", "景区800",
+         "需求强度800", "需求强度1500", "竞品聚簇800", "最近同类km"]
+
+_model_cache: dict[str, tuple[float, dict]] = {}
+
+
+def load_model(city: str) -> dict | None:
+    """读训练好的模型参数（data/site_model_<城市>.json）；文件变了自动重读。"""
+    path = DATA / f"site_model_{city}.json"
+    if not path.exists():
+        return None
+    mtime = path.stat().st_mtime
+    hit = _model_cache.get(city)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    try:
+        import json
+        model = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if model.get("features") != FEATS:
+        return None                     # 特征对不上（老模型），宁可不给分
+    _model_cache[city] = (mtime, model)
+    return model
+
+
+def site_features(city: str, lng: float, lat: float,
+                  exclude_near_m: float | None = None) -> list[float]:
+    """9 个特征，与训练时完全同一套算法（避免"训练和上线不一致"）。"""
+    g = grids(city)
+    cnt = {c: 0 for c in DEMAND_WEIGHT}
+    w800 = 0.0
+    for r in g["demand"].near(lng, lat, 800):
+        c = r["category"]
+        if c in cnt:
+            cnt[c] += 1
+            w800 += DEMAND_WEIGHT[c]
+    w1500 = sum(DEMAND_WEIGHT[r["category"]]
+                for r in g["demand"].near(lng, lat, 1500)
+                if r["category"] in DEMAND_WEIGHT)
+
+    cluster, nearest = 0, 3.0
+    near_self = False
+    for s in g["coffee"].near(lng, lat, 1500):
+        d = _dist_km(lng, lat, s["lng_f"], s["lat_f"])
+        if exclude_near_m is not None and d * 1000 <= exclude_near_m:
+            near_self = True            # 这家就是样本自己（正样本），不算竞品
+            continue
+        if d > 0.15:
+            if d <= 0.8:
+                cluster += 1
+            nearest = min(nearest, d)
+    return [cnt["地铁站"], cnt["写字楼"], cnt["商场"], cnt["酒店"], cnt["景区"],
+            w800, w1500, cluster, round(nearest, 3)]
+
+
+def model_prob(city: str, lng: float, lat: float) -> float | None:
+    """模型给出"这个位置像不像该开店的地方"（0~1）；没有模型时返回 None。"""
+    model = load_model(city)
+    if not model:
+        return None
+    f = site_features(city, lng, lat)
+    z = float(model["bias"])
+    for i, v in enumerate(f):
+        sd = model["std"][i] or 1.0
+        z += model["weights"][i] * ((v - model["mean"][i]) / sd)
+    return 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, z))))
+
+
 def candidate_stats(city: str) -> dict:
     """候选池的档位分布：全城筛出多少个点、其中各档几个。
 
@@ -309,7 +378,8 @@ def candidate_stats(city: str) -> dict:
 def top_candidates(city: str, n: int = 10, cell: float = 0.004,
                    min_gap_m: float = 800, min_demand_pct: float = 0.5,
                    min_score: float = 0.3,
-                   huff_weight: float = HUFF_WEIGHT) -> list[dict]:
+                   huff_weight: float = HUFF_WEIGHT,
+                   sort_by: str = "rule") -> list[dict]:
     """全城扫格子，挑出评分最高的 n 个候选点（候选点之间至少隔 min_gap_m）。
 
     两阶段：
@@ -322,7 +392,7 @@ def top_candidates(city: str, n: int = 10, cell: float = 0.004,
     path = DATA / f"{city}_stores.csv"
     mtime = path.stat().st_mtime if path.exists() else 0.0
     key = (city, cell, n, min_gap_m, min_demand_pct, min_score,
-           round(huff_weight, 2))
+           round(huff_weight, 2), sort_by)
     hit = _cand_cache.get(key)
     if hit and hit[0] == mtime:
         return hit[1]
@@ -392,12 +462,22 @@ def top_candidates(city: str, n: int = 10, cell: float = 0.004,
         cands = short + cands[HUFF_SHORTLIST:]
         cands.sort(key=lambda x: -x["score"])
 
+    # 给候选点补上模型分（训练好的小模型）
+    model = load_model(city)
+    if model:
+        for c in cands[:HUFF_SHORTLIST]:
+            p = model_prob(city, c["lng"], c["lat"])
+            c["model_prob"] = round(p, 4) if p is not None else None
+
     # 候选池的档位分布（说明"推荐"有多稀缺）
     dist: dict[str, int] = {"推荐": 0, "可以开": 0, "谨慎": 0, "不建议": 0}
     for c in cands:
         lv, _ = _level(c["score"])
         dist[lv] = dist.get(lv, 0) + 1
     _stats_cache[city] = (mtime, {"n": len(cands), **dist})
+
+    if sort_by == "model" and model:
+        cands.sort(key=lambda x: (-(x.get("model_prob") or 0), -x["score"]))
 
     picked: list[dict] = []
     for c in cands:
@@ -496,6 +576,9 @@ def evaluate(city: str, lng: float, lat: float) -> dict:
         # 用"份额"做微调：份额越高说明需求越容易被新点吃到
         score = 0.75 * score + 0.25 * huff["share"]
 
+    # 模型分（训练好的小模型）
+    prob = model_prob(city, lng, lat)
+
     # 硬规则：没人流 → 直接低分；离同类太远 → 上限压到"谨慎"
     if demand_score_raw <= 0:
         score = 0.05
@@ -552,6 +635,7 @@ def evaluate(city: str, lng: float, lat: float) -> dict:
         "lat": lat,
         "score": round(score, 3),
         "score_base": round(score_base, 3),
+        "model_prob": (round(prob, 4) if prob is not None else None),
         "huff": ({"share": round(huff["share"], 3),
                   "expected": round(huff["expected"], 2),
                   "covered": round(huff["covered"], 1),

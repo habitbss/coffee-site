@@ -67,6 +67,12 @@ img{max-width:100%;border:1px solid #e3e6ea;border-radius:8px;background:#fff}
 .tophead .hint{margin:0;font-size:11px}
 .mini{margin-left:auto;padding:2px 8px;font-size:11px;background:#1f2d3d;color:#fff;
       border:0;border-radius:4px;cursor:pointer}
+.tsort{margin-left:6px;font-size:11px;padding:2px 4px;border:1px solid #c9d2de;border-radius:4px;background:#fff}
+.modelbox{margin-top:10px;border:1px solid #e3e6ea;border-radius:8px;padding:10px 12px;background:#fbfcfe;font-size:13px}
+.modelbox summary{cursor:pointer;font-weight:700;color:#1f2d3d}
+.mtab{border-collapse:collapse;margin-top:8px;width:100%;font-size:12px}
+.mtab th,.mtab td{border-bottom:1px solid #e8ebef;padding:4px 6px;text-align:left}
+.mtab th{background:#f2f5f9;font-weight:600}
 .toplist{list-style:none;padding:0;margin:0;max-height:300px;overflow:auto}
 .toplist li{padding:6px 8px;border:1px solid #e6e9ee;border-radius:6px;margin-bottom:6px;
             cursor:pointer;background:#fff;font-size:13px}
@@ -93,6 +99,39 @@ def page(title, body, city=None, auto_refresh=False):
   数据时间：{data_time(city) if city else "—"} ｜ 候选点每 {REFRESH_SECONDS // 60} 分钟刷新
   ｜ 地图每 {PAGE_REFRESH_SECONDS // 60} 分钟重置
 </span></header><main>{body}</main></body></html>"""
+
+
+EXPLAIN = {
+    "地铁800": "800m 内地铁站数（多了不一定好，地铁口多是过路客）",
+    "写字楼800": "800m 内写字楼数（工作日客群）",
+    "商场800": "800m 内商场数（周末客群）",
+    "酒店800": "800m 内酒店数（旅游城市重要）",
+    "景区800": "800m 内景区数（旅游城市重要）",
+    "需求强度800": "800m 内加权人流强度",
+    "需求强度1500": "1.5km 内加权人流强度（最稳定的指标）",
+    "竞品聚簇800": "800m 内其他咖啡店数（成行成市更容易活）",
+    "最近同类km": "到最近一家咖啡店的距离（负权重＝越近越像门店）",
+}
+
+
+def model_block(city):
+    """页面上展示"模型是什么"：9 个权重 + 一句人话解释。"""
+    m = site_eval.load_model(city)
+    if not m:
+        return ""
+    rows = "".join(
+        f"<tr><td>{name}</td><td style='text-align:right'>{w:+.3f}</td>"
+        f"<td>{EXPLAIN.get(name, '')}</td></tr>"
+        for name, w in zip(m["features"], m["weights"]))
+    return f"""<details class="modelbox">
+      <summary>🧠 这个"模型分"是怎么算的（点开看 9 个权重）</summary>
+      <p class="hint">用 {m['n_pos']} 家已有门店（正样本）+ {m['n_neg']} 个没开店的位置（负样本）训练；
+      权重为负 = 这个数越大越不像门店位置。AUC {m['auc_full']:.2f}
+      （0.5=瞎猜，1=完美），训练于 {m['trained_at']}。</p>
+      <table class="mtab"><tr><th>因素</th><th>权重</th><th>怎么理解</th></tr>{rows}</table>
+      <p class="hint">模型分 = 这 9 个数字按权重加权求和，再压到 0~100%：
+      表示"这个位置有多像已经有咖啡店的地方"，不代表一定赚钱。</p>
+    </details>"""
 
 
 def map_section(city):
@@ -221,10 +260,14 @@ if (typeof L === 'undefined') {
                   '&lng=' + lng.toFixed(6) + '&lat=' + lat.toFixed(6);
       const d = await (await fetch(url)).json();
       if (!d.ok) { verdict.innerHTML = '<div class="warn">' + d.error + '</div>'; return; }
+      const modelLine = (d.model_prob === null || d.model_prob === undefined) ? ''
+        : '<div class="hint">选址模型分 ' + (d.model_prob * 100).toFixed(0) +
+          '%（用 520 家门店训练，AUC 0.82）</div>';
       const html =
         '<div class="score" style="color:' + d.colour + '">' + d.level +
         ' <span>' + (d.score * 100).toFixed(0) + ' 分</span></div>' +
         '<div class="hint">位置 ' + d.lng.toFixed(4) + ', ' + d.lat.toFixed(4) + '</div>' +
+        modelLine +
         '<ul>' + d.reasons.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>' +
         '<div class="hint">需求分位 ' + (d.demand.percentile * 100).toFixed(0) +
         '% ｜ 竞争分位 ' + (d.competition.percentile * 100).toFixed(0) +
@@ -242,6 +285,7 @@ if (typeof L === 'undefined') {
   const topList = document.getElementById('toplist');
   const topUpd = document.getElementById('topupd');
   const topSum = document.getElementById('topsum');
+  const topSort = document.getElementById('topsort');
   let topMarkers = [];
 
   function drawTop(items) {
@@ -257,7 +301,9 @@ if (typeof L === 'undefined') {
   async function loadTop() {
     topUpd.textContent = '计算中…';
     try {
-      const r = await fetch('/api/top?city=' + encodeURIComponent(CITY) + '&n=10',
+      const sort = topSort ? topSort.value : 'rule';
+      const r = await fetch('/api/top?city=' + encodeURIComponent(CITY) +
+                            '&n=10&sort=' + sort,
                             {cache: 'no-store'});
       const d = await r.json();
       if (!d.ok) { topList.innerHTML = '<li class="warn">' + d.error + '</li>'; topUpd.textContent = ''; return; }
@@ -270,8 +316,9 @@ if (typeof L === 'undefined') {
         var huff = '';
         if (it.huff_share !== null && it.huff_share !== undefined) {
           huff = ' ｜ Huff ' + (it.huff_share * 100).toFixed(1) + '%';
-          if (it.huff_avg) huff += '（同类均值 ' + (it.huff_avg * 100).toFixed(1) + '%）';
         }
+        var model = (it.model_prob === null || it.model_prob === undefined) ? ''
+          : ' ｜ 模型 ' + (it.model_prob * 100).toFixed(0) + '%';
         var base = (it.score_base === undefined) ? ''
           : '（原 ' + Math.round(it.score_base * 100) + '）';
         return '<li data-lat="' + it.lat + '" data-lng="' + it.lng + '">' +
@@ -279,7 +326,7 @@ if (typeof L === 'undefined') {
           '<span class="lv" style="color:' + it.colour + '">' + it.level + '</span>' +
           '<span class="sc">' + Math.round(it.score * 100) + ' 分' + base + '</span>' +
           '<div class="meta">需求 ' + Math.round(it.demand) + ' ｜ 竞争 ' + it.comp +
-          ' 家 ｜ 最近 ' + it.nearest_m + ' m' + huff + '</div></li>';
+          ' 家 ｜ 最近 ' + it.nearest_m + ' m' + huff + model + '</div></li>';
       }).join('');
       if (d.stats && d.stats.n) {
         topSum.textContent = '全城 ' + d.stats.n + ' 个候选：推荐 ' + d.stats['推荐'] +
@@ -299,8 +346,12 @@ if (typeof L === 'undefined') {
     }
   }
 
-  loadTop();
-  setInterval(loadTop, __REFRESH_MS__);   // 每 N 秒按最新数据刷新候选点
+  // 不用 HTML 里的 onclick（部分浏览器/缓存下会报 "loadTop is not defined"），
+  // 统一在这里绑定；同时挂到 window 上，供页面底部的启动脚本调用。
+  window.loadTop = loadTop;
+  const btnRefresh = document.getElementById('btnRefresh');
+  if (btnRefresh) btnRefresh.onclick = loadTop;
+  if (topSort) topSort.onchange = loadTop;
 }
 </script>"""
 
@@ -308,7 +359,6 @@ if (typeof L === 'undefined') {
             .replace("__BBOX__", json.dumps(b))
             .replace("__COLORS__", json.dumps(colors, ensure_ascii=False))
             .replace("__POINTS__", json.dumps(points, ensure_ascii=False))
-            .replace("__REFRESH_MS__", str(REFRESH_SECONDS * 1000))
             .replace("__CENTER__", json.dumps(center)))
 
     return f"""
@@ -324,17 +374,39 @@ if (typeof L === 'undefined') {
         <div class="tophead">
           <b>🔥 候选点 Top10</b>
           <span id="topupd" class="hint">计算中…</span>
-          <button class="mini" onclick="loadTop()">刷新</button>
+          <select id="topsort" class="tsort">
+            <option value="rule">按综合分</option>
+            <option value="model">按模型分</option>
+          </select>
+          <button id="btnRefresh" class="mini">刷新</button>
         </div>
         <ol id="toplist" class="toplist"><li class="hint">正在按当前数据计算…</li></ol>
         <p id="topsum" class="hint"></p>
         <p class="hint">点某一条 → 地图飞到该点并给出评估；每 {REFRESH_SECONDS // 60} 分钟按最新数据自动刷新。</p>
       </div>
+      {model_block(city)}
     </div>
   </div>
   <div class="legend">{legend}</div>
 </div>
-{js}"""
+{js}
+<script>
+// 候选点列表的启动，独立成一个块：
+// 这样即使地图（leaflet）加载失败，列表仍然能算出来，不会整页失效。
+(function () {{
+  function start() {{
+    if (typeof window.loadTop !== 'function') {{
+      var el = document.getElementById('toplist');
+      if (el) el.innerHTML = '<li class="warn">脚本未初始化：检查 /static/leaflet.js 是否存在</li>';
+      return;
+    }}
+    window.loadTop();
+    setInterval(window.loadTop, {REFRESH_SECONDS * 1000});
+  }}
+  if (document.readyState === 'complete') start();
+  else window.addEventListener('load', start);
+}})();
+</script>"""
 
 
 def chart_block(city, summary_data):
@@ -497,7 +569,8 @@ class Handler(BaseHTTPRequestHandler):
                     n = max(1, min(50, int((qs.get("n") or ["10"])[0])))
                 except ValueError:
                     n = 10
-                items = site_eval.top_candidates(city, n)
+                items = site_eval.top_candidates(city, n,
+                                                sort_by=(qs.get("sort") or ["rule"])[0])
                 self._send(200, json.dumps(
                     {"ok": True, "city": city, "data_time": data_time(city),
                      "stats": site_eval.candidate_stats(city),
