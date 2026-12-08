@@ -5,14 +5,14 @@
     python tools/train_site_model.py 三亚
 
 它做四件事（一条命令跑完）：
-  1. 造样本：正样本 = 已有的咖啡店；负样本 = 全城随机格子（离店 >300m）
-  2. 算特征：周边地铁/写字楼/商场/酒店/景区数量、需求强度、竞品聚簇、距离
+  1. 造样本：正样本 = 已有的咖啡店；负样本 = 全城随机格子（离店 >50m，避免和门店重叠）
+  2. 算特征：直接调用 web/site_eval.py 的 site_features()，训练和上线共用一套代码
   3. 训练：numpy 手写逻辑回归（零第三方依赖），5×5 空间分块交叉验证
   4. 报告：AUC、各特征权重（谁最影响"这里有没有店"）、与现有规则分对比
 
 产出的文件：
-  data/site_samples.csv   样本表（可以直接用 Excel 看）
-  data/site_model.json    模型参数（页面以后可以加载它打分）
+  data/site_samples_{城市}.csv   样本表（可以直接用 Excel 看）
+  data/site_model_{城市}.json    模型参数（页面加载它给任意位置打分）
 
 为什么要"空间分块"验证：
   相邻格子高度相似，随机切训练/测试会让分数虚高。按 5×5 网格留一块出来测，
@@ -34,10 +34,8 @@ sys.path.insert(0, str(BASE / "web"))
 import site_eval as se  # noqa: E402
 
 DATA = BASE / "data"
-CATS = ["地铁站", "写字楼", "商场", "酒店", "景区"]
 FEATS = ["地铁800", "写字楼800", "商场800", "酒店800", "景区800",
          "需求强度800", "需求强度1500", "竞品聚簇800", "最近同类km"]
-GRID = 0.004          # 负样本采样格子（约 400m）
 NEG_RATIO = 2         # 负样本 = 正样本的 2 倍
 NEG_MIN_M = 50        # 负样本只要不跟已有店重叠就行（距离特征不能当筛选条件，否则数据泄漏）
 
@@ -52,36 +50,9 @@ def build_samples(city: str) -> list[dict]:
         return []
 
     def feats(lng, lat, self_lng=None, self_lat=None):
-        """算一个位置的 9 个特征；self_* 用来排除样本自己的店。"""
-        near = g["demand"].near(lng, lat, 800)
-        cnt = {c: 0 for c in CATS}
-        w800 = 0.0
-        for r in near:
-            c = r["category"]
-            if c in cnt:
-                cnt[c] += 1
-                w800 += se.DEMAND_WEIGHT[c]
-        w1500 = sum(se.DEMAND_WEIGHT[r["category"]]
-                    for r in g["demand"].near(lng, lat, 1500)
-                    if r["category"] in se.DEMAND_WEIGHT)
-
-        # 竞品聚簇：800m 内的咖啡店，但排除"样本自己那家"（150m 内的不算）
-        cluster = 0
-        nearest = 3.0
-        for s in g["coffee"].near(lng, lat, 1500):
-            d = se._dist_km(lng, lat, s["lng_f"], s["lat_f"])
-            if self_lng is not None and se._dist_km(
-                    self_lng, self_lat, s["lng_f"], s["lat_f"]) < 0.05:
-                continue                      # 就是样本自己这家
-            if d > 0.15:
-                if d <= 0.8:
-                    cluster += 1
-                nearest = min(nearest, d)
-        if self_lng is not None:              # 正样本：最近距离重新算（不含自己）
-            pass
-
-        return [cnt["地铁站"], cnt["写字楼"], cnt["商场"], cnt["酒店"], cnt["景区"],
-                w800, w1500, cluster, round(nearest, 3)]
+        """9 个特征直接复用上线代码；正样本排除自己那家店（≤50m）。"""
+        return se.site_features(city, lng, lat,
+                                exclude_near_m=50 if self_lng is not None else None)
 
     samples = []
     for r in coffee:                          # 正样本
@@ -90,11 +61,12 @@ def build_samples(city: str) -> list[dict]:
                         "name": r.get("name", ""), "rating": r.get("rating", ""),
                         **dict(zip(FEATS, f))})
 
-    # 负样本：网格随机采，排除离店 <300m 的格子
+    # 负样本：全城随机采点，排除离店 <50m 的格子
     rng = np.random.default_rng(42)
     max_neg = len(coffee) * NEG_RATIO
+    n_neg = 0
     tried = 0
-    while sum(1 for s in samples if s["y"] == 0) < max_neg and tried < max_neg * 40:
+    while n_neg < max_neg and tried < max_neg * 40:
         tried += 1
         lng = rng.uniform(bbox["lng_min"], bbox["lng_max"])
         lat = rng.uniform(bbox["lat_min"], bbox["lat_max"])
@@ -106,6 +78,7 @@ def build_samples(city: str) -> list[dict]:
         f = feats(lng, lat)
         samples.append({"y": 0, "lng": round(lng, 6), "lat": round(lat, 6),
                         "name": "", "rating": "", **dict(zip(FEATS, f))})
+        n_neg += 1
 
     return samples
 
@@ -194,7 +167,6 @@ def main():
         s = Xs[test] @ w + bias
         a = auc(y[test], s)
         aucs.append(a)
-    base_auc = auc(y, Xs @ fit_logreg(Xs, y)[0] + fit_logreg(Xs, y)[1])
     print(f"[2] 空间分块交叉验证：{len(aucs)} 块，AUC 平均 {np.mean(aucs):.3f} "
           f"（最低 {min(aucs):.3f}，最高 {max(aucs):.3f}）")
 
@@ -214,8 +186,8 @@ def main():
     sd_pool, sc_pool, _ = se._pools(base)
     rule = []
     for s in samples:
-        p_d = se._percentile(sd_pool, s["需求强度800"])
-        p_c = se._percentile(sc_pool, s["竞品聚簇800"])
+        p_d = se._pct_sorted(sd_pool, s["需求强度800"])
+        p_c = se._pct_sorted(sc_pool, s["竞品聚簇800"])
         fit = se._dist_fit(s["最近同类km"])
         rule.append(0.60 * p_d + 0.25 * fit - 0.15 * p_c)
     rule = np.array(rule)

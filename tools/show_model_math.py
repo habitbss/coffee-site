@@ -37,11 +37,12 @@ def main():
               f"{f[7]:>5}{f[8]:>7.2f}{p * 100:>6.0f}%")
 
     print("\n同样的 9 个数字，模型把它们加权求和，再压到 0~100%：")
-    print("  权重（深圳）：")
+    print(f"  权重（{city}）：")
     for name, w in zip(model["features"], model["weights"]):
         print(f"    {name:<12}{w:+.3f}")
+    w_near = model["weights"][model["features"].index("最近同类km")]
     print("\n注意：权重为负表示'这个数越大，越不像门店所在位置'。")
-    print("例如『最近同类km』是 −0.56 → 离别的咖啡店越近，越像已经有门店的地方。")
+    print(f"例如『最近同类km』权重 {w_near:+.3f} → 离别的咖啡店越近，越像已经有门店的地方。")
     return 0
 
 

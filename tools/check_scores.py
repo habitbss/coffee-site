@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""看候选点分数分布，判断"推荐"档位是不是定得太高。
+"""看候选池的档位分布和评分区间，判断"推荐"线是否需要调整。
 
     python tools/check_scores.py
 """
@@ -13,51 +13,28 @@ sys.path.insert(0, str(BASE / "web"))
 import site_eval as se  # noqa: E402
 
 
-def pct(vals, q):
-    if not vals:
-        return 0.0
-    s = sorted(vals)
-    i = min(len(s) - 1, max(0, int(round(q * (len(s) - 1)))))
-    return s[i]
-
-
 def main():
-    print(f"档位阈值：推荐 ≥0.65 ｜ 可以开 ≥0.50 ｜ 谨慎 ≥0.35 ｜ 不建议 <0.35")
-    print(f"Huff 权重：{se.HUFF_WEIGHT}，短名单 {se.HUFF_SHORTLIST}\n")
+    print("档位阈值：推荐 ≥0.65 ｜ 可以开 ≥0.50 ｜ 谨慎 ≥0.35 ｜ 不建议 <0.35")
+    print("评分 = 0.60×需求分位 + 0.25×距离合适度 − 0.15×竞争分位（Huff/模型只作参考）\n")
 
     for city in ("深圳", "三亚"):
         top = se.top_candidates(city, n=10)
+        stats = se.candidate_stats(city)
+        print(f"=== {city} ===")
+        print(f"  候选池：{stats.get('n', 0)} 个｜推荐 {stats.get('推荐', 0)} ｜"
+              f"可以开 {stats.get('可以开', 0)} ｜谨慎 {stats.get('谨慎', 0)} ｜"
+              f"不建议 {stats.get('不建议', 0)}")
         if not top:
-            print(f"{city}: 无候选点")
+            print("  （无候选点）\n")
             continue
         finals = [c["score"] for c in top]
-        bases = [c.get("score_base", c["score"]) for c in top]
-        lv = {}
+        print(f"  Top10 评分：{min(finals):.3f} ~ {max(finals):.3f}")
         for c in top:
-            lv[c["level"]] = lv.get(c["level"], 0) + 1
-
-        print(f"=== {city} ===")
-        print(f"  Top10 综合分：最高 {max(finals):.2f} 最低 {min(finals):.2f} "
-              f"中位 {pct(finals, 0.5):.2f}")
-        print(f"  Top10 原分  ：最高 {max(bases):.2f} 最低 {min(bases):.2f}")
-        print(f"  档位分布：{lv}")
-        print("  逐条：")
-        for c in top:
-            print(f"    #{c['rank']:<2} {c['level']:<4} 综合 {c['score']:.2f} "
-                  f"原 {c.get('score_base', 0):.2f} "
-                  f"Huff {c['huff_share'] * 100:.1f}%"
-                  f"（均值 {c['huff_avg'] * 100:.1f}%）"
-                  f" 需求 {c['demand']:.0f} 竞争 {c['comp']} 最近 {c['nearest_m']}m")
-
-        # 档位若按"相对排名"划，会是什么样
-        print(f"  → 若改成相对分档（前10%推荐/前35%可以开）：")
-        print(f"     Top1 综合 {max(finals):.2f} 依然只有它最高，"
-              f"说明分数集中在 {min(finals):.2f}–{max(finals):.2f} 这个窄区间")
-        print()
-
-    print("判断依据：")
-    print("  如果 Top10 综合分都挤在 0.55–0.65，说明 0.65 的『推荐』线基本摸不到，")
-    print("  这不是分析错了，而是档位阈值没跟着新分数校准。")
+            print(f"    #{c['rank']:<2} {c['level']:<4} {c['score']:.3f} "
+                  f"Huff {c['huff_share'] * 100:5.1f}%｜模型 {c['model_prob']:5.1%}｜"
+                  f"需求 {c['demand']:.0f} 竞争 {c['comp']} 最近 {c['nearest_m']}m")
+        print("  说明：Top10 都在 0.7 以上是正常的——候选池只保留需求分位 ≥50% 的格子，")
+        print("        真正稀缺的是『推荐』只占全池约 6%，而不是 Top10 里没有差评。\n")
 
 
 if __name__ == "__main__":

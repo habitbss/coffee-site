@@ -260,9 +260,13 @@ if (typeof L === 'undefined') {
                   '&lng=' + lng.toFixed(6) + '&lat=' + lat.toFixed(6);
       const d = await (await fetch(url)).json();
       if (!d.ok) { verdict.innerHTML = '<div class="warn">' + d.error + '</div>'; return; }
+      const modelMeta = d.model
+        ? '（用 ' + d.model.n_pos + ' 家门店训练，AUC ' +
+          Number(d.model.auc).toFixed(2) + '）'
+        : '';
       const modelLine = (d.model_prob === null || d.model_prob === undefined) ? ''
         : '<div class="hint">选址模型分 ' + (d.model_prob * 100).toFixed(0) +
-          '%（用 520 家门店训练，AUC 0.82）</div>';
+          '%' + modelMeta + '</div>';
       const html =
         '<div class="score" style="color:' + d.colour + '">' + d.level +
         ' <span>' + (d.score * 100).toFixed(0) + ' 分</span></div>' +
@@ -319,12 +323,10 @@ if (typeof L === 'undefined') {
         }
         var model = (it.model_prob === null || it.model_prob === undefined) ? ''
           : ' ｜ 模型 ' + (it.model_prob * 100).toFixed(0) + '%';
-        var base = (it.score_base === undefined) ? ''
-          : '（原 ' + Math.round(it.score_base * 100) + '）';
         return '<li data-lat="' + it.lat + '" data-lng="' + it.lng + '">' +
           '<span class="rk">#' + it.rank + '</span>' +
           '<span class="lv" style="color:' + it.colour + '">' + it.level + '</span>' +
-          '<span class="sc">' + Math.round(it.score * 100) + ' 分' + base + '</span>' +
+          '<span class="sc">' + Math.round(it.score * 100) + ' 分</span>' +
           '<div class="meta">需求 ' + Math.round(it.demand) + ' ｜ 竞争 ' + it.comp +
           ' 家 ｜ 最近 ' + it.nearest_m + ' m' + huff + model + '</div></li>';
       }).join('');
@@ -375,7 +377,7 @@ if (typeof L === 'undefined') {
           <b>🔥 候选点 Top10</b>
           <span id="topupd" class="hint">计算中…</span>
           <select id="topsort" class="tsort">
-            <option value="rule">按综合分</option>
+            <option value="rule">按评分</option>
             <option value="model">按模型分</option>
           </select>
           <button id="btnRefresh" class="mini">刷新</button>

@@ -31,12 +31,12 @@ def main():
               "✅" if with_model else "❌")
         ok &= bool(with_model)
         for c in top[:3]:
-            print(f"    #{c['rank']} 综合 {c['score']:.2f} ｜ 模型 "
+            print(f"    #{c['rank']} 评分 {c['score']:.2f} ｜ 模型 "
                   f"{(c.get('model_prob') or 0) * 100:.0f}% ｜ Huff "
                   f"{c['huff_share'] * 100:.1f}%")
 
         r = se.evaluate(city, top[0]["lng"], top[0]["lat"])
-        has = r.get("model_prob") is not None
+        has = r.get("model_prob") is not None and r.get("model") is not None
         print(f"  单点评估带模型分：{r.get('model_prob')} ", "✅" if has else "❌")
         ok &= has
 
@@ -45,7 +45,7 @@ def main():
         print("  按模型分排序 Top3：")
         for c in by_model[:3]:
             print(f"    #{c['rank']} 模型 {(c.get('model_prob') or 0) * 100:.0f}%"
-                  f" ｜ 综合 {c['score']:.2f}")
+                  f" ｜ 评分 {c['score']:.2f}")
 
     print("\n结论：", "模型已接入页面逻辑" if ok else "有未通过项")
     return 0 if ok else 1

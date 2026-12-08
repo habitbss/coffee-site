@@ -3,16 +3,17 @@
 
 只用已有的 stores.csv（咖啡 + 地铁站/写字楼/商场/酒店/景区），不依赖外部服务。
 
-评价逻辑（三段）：
-  1. 需求：周边 800m 内的写字楼/地铁/商场/酒店越多，潜在客群越大
-  2. 距离：离最近同类店 150–800m 最理想（既有客流又不贴身打），太近或太远都扣分
-  3. 竞争：周边 500m 内已有咖啡店越多，切入越难
+评分（0~1，唯一的排序口径）：
+  评分 = 0.60×需求分位 + 0.25×距离合适度 − 0.15×竞争分位
+  再套硬规则：800m 内没有任何需求设施 → 0.05；离最近咖啡店 >1.5km → ≤0.45；
+  >3km → ≤0.34。分档：≥0.65 推荐 / ≥0.50 可以开 / ≥0.35 谨慎 / 否则不建议。
 
-打分（0~1）：
-  score = 0.60×需求分位 + 0.25×距离合适度 − 0.15×竞争分位
-  最终再与 Huff 份额按 7:3 融合（见 HUFF_WEIGHT）
+另外两个指标只做参考、不混进评分（不同量纲硬加权既不可比，也容易埋 bug）：
+  - Huff 市场空间：3km 内能覆盖多少需求、新店能抢到的份额、期望需求
+  - 模型分：9 个特征经逻辑回归，输出"这个位置有多像已有门店"
 
 "分位"只在**有人流的格子**里算（郊区和空地的需求是 0，混进来会让分位失去区分度）。
+候选点扫描和单点评估都调用 point_metrics() / rule_score()，同一坐标的评分必然相同。
 """
 
 import bisect
@@ -105,13 +106,17 @@ class Grid:
                         out.append(r)
         return out
 
-    def nearest_km(self, lng, lat, max_ring: int = 8):
-        """一圈圈往外找最近点，避免对全部点做 O(N) 距离计算。"""
+    def nearest_km(self, lng, lat, max_ring: int = 12):
+        """一圈圈往外找最近点：找到后还要再扫一圈才能停。
+
+        外环边角的点可能比内环边角的点更近，所以判停条件是
+        best <= ring × 0.5km（0.5km 是网格边长，未扫的环至少再远 0.5km/环）。
+        """
         if not self.buckets:
             return 5.0
         ci, cj = self._key(lng, lat)
+        best = None
         for ring in range(0, max_ring + 1):
-            best = None
             for i in range(ci - ring, ci + ring + 1):
                 for j in range(cj - ring, cj + ring + 1):
                     if max(abs(i - ci), abs(j - cj)) != ring:
@@ -120,9 +125,9 @@ class Grid:
                         d = _dist_km(lng, lat, r["lng_f"], r["lat_f"])
                         if best is None or d < best:
                             best = d
-            if best is not None:
+            if best is not None and best <= ring * 0.5:
                 return best
-        return 5.0
+        return best if best is not None else 5.0
 
 
 _grids: dict[str, tuple[float, dict]] = {}
@@ -154,6 +159,15 @@ def _percentile(values, v):
     return (less + 0.5 * equal) / len(values)
 
 
+def _pct_sorted(values, v):
+    """同 _percentile，但要求 values 已排序；全城扫描时用它避免 O(n²)。"""
+    if not values:
+        return 0.5
+    lo = bisect.bisect_left(values, v)
+    hi = bisect.bisect_right(values, v)
+    return (lo + 0.5 * (hi - lo)) / len(values)
+
+
 def _level(score: float):
     if score >= 0.65:
         return "推荐", "#16a34a"
@@ -175,8 +189,7 @@ HUFF_R_KM = 3.0          # 只看 3km 内的需求点和竞品（截断，控制
 A_NEW = 4.0              # 新店吸引力代理（4.0 ≈ 评分 4 分的店）
 A_DEFAULT = 4.0          # 已有店没有评分时的默认吸引力
 A_CHAIN_BONUS = 1.15     # 连锁品牌吸引力加成
-HUFF_WEIGHT = 0.30       # Huff 在最终排序里的权重（0 = 关掉，退回原打分）
-HUFF_SHORTLIST = 60      # 先用原打分筛 60 个，再按 Huff 重排（性能与质量的折中）
+MODEL_SHORTLIST = 200    # 按模型分排序时，只对评分前 200 的候选算模型分（性能折中）
 
 _huff_cache: dict[str, tuple[float, list]] = {}
 
@@ -335,16 +348,13 @@ def site_features(city: str, lng: float, lat: float,
                 if r["category"] in DEMAND_WEIGHT)
 
     cluster, nearest = 0, 3.0
-    near_self = False
     for s in g["coffee"].near(lng, lat, 1500):
         d = _dist_km(lng, lat, s["lng_f"], s["lat_f"])
         if exclude_near_m is not None and d * 1000 <= exclude_near_m:
-            near_self = True            # 这家就是样本自己（正样本），不算竞品
-            continue
-        if d > 0.15:
-            if d <= 0.8:
-                cluster += 1
-            nearest = min(nearest, d)
+            continue                    # 这家就是样本自己（正样本），不算竞品
+        if d <= 0.8:
+            cluster += 1
+        nearest = min(nearest, d)
     return [cnt["地铁站"], cnt["写字楼"], cnt["商场"], cnt["酒店"], cnt["景区"],
             w800, w1500, cluster, round(nearest, 3)]
 
@@ -362,6 +372,48 @@ def model_prob(city: str, lng: float, lat: float) -> float | None:
     return 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, z))))
 
 
+# ---------------------------------------------------------------- 评分（唯一口径）
+def point_metrics(city: str, lng: float, lat: float, g: dict | None = None,
+                  sd: list | None = None, sc: list | None = None) -> dict:
+    """一个坐标的全部规则指标；候选点扫描和单点评估共用，保证口径一致。"""
+    if g is None:
+        g = grids(city)
+    if sd is None or sc is None:
+        sd, sc, _ = _pools(city_baseline(city))
+    near_d = g["demand"].near(lng, lat, R_DEMAND)
+    by_cat: dict[str, int] = {}
+    for r in near_d:
+        c = r["category"]
+        by_cat[c] = by_cat.get(c, 0) + 1
+    demand_raw = sum(DEMAND_WEIGHT[c] * n for c, n in by_cat.items())
+    near_c = g["coffee"].near(lng, lat, R_COMP)
+    nearest_km = g["coffee"].nearest_km(lng, lat)
+    return {
+        "by_cat": by_cat,
+        "demand_raw": demand_raw,
+        "demand_count": len(near_d),
+        "comp_count": len(near_c),
+        "near_comp": near_c,
+        "nearest_km": nearest_km,
+        "p_demand": _pct_sorted(sd, demand_raw) if demand_raw > 0 else 0.0,
+        "p_comp": _pct_sorted(sc, len(near_c)),
+    }
+
+
+def rule_score(p_demand: float, p_comp: float, nearest_km: float,
+               demand_raw: float) -> tuple[float, float]:
+    """评分公式（唯一实现）。返回 (最终分, 未加硬规则的规则分)。"""
+    rule = 0.60 * p_demand + 0.25 * _dist_fit(nearest_km) - 0.15 * p_comp
+    score = rule
+    if demand_raw <= 0:
+        score = 0.05                      # 一个人流设施都没有，不能靠分位糊过去
+    elif nearest_km > 3:
+        score = min(score, 0.34)          # 3km 内没有同类：多半是没需求
+    elif nearest_km > 1.5:
+        score = min(score, 0.45)          # 1.5km 内没有同类：先确认人流
+    return max(0.0, min(1.0, score)), max(0.0, min(1.0, rule))
+
+
 def candidate_stats(city: str) -> dict:
     """候选池的档位分布：全城筛出多少个点、其中各档几个。
 
@@ -377,22 +429,20 @@ def candidate_stats(city: str) -> dict:
 
 def top_candidates(city: str, n: int = 10, cell: float = 0.004,
                    min_gap_m: float = 800, min_demand_pct: float = 0.5,
-                   min_score: float = 0.3,
-                   huff_weight: float = HUFF_WEIGHT,
-                   sort_by: str = "rule") -> list[dict]:
+                   min_score: float = 0.3, sort_by: str = "rule") -> list[dict]:
     """全城扫格子，挑出评分最高的 n 个候选点（候选点之间至少隔 min_gap_m）。
 
-    两阶段：
-      1. 原打分（需求分位 / 空档分位 / 竞争分位）扫全城，留前 HUFF_SHORTLIST 个；
-      2. 对这 60 个算 Huff 份额，按「原分数 ×(1-w) + Huff 相对份额 ×w」重排。
+    评分口径与 evaluate() 完全一致（都调 point_metrics + rule_score），
+    所以列表里的分数就是点击后看到的分数，不会再有"两个分数"。
 
-    为什么不全城算 Huff：一个候选点要遍历 600+ 个需求点，全城几万个格子算不动。
+    Huff 和模型分只给最终挑中的 n 个点算：Huff 要遍历上千个需求点，
+    全城算不动；按模型排序时也只对评分前 MODEL_SHORTLIST 个算模型分。
+
     数据文件一变（mtime 变）就自动重算，所以列表是"实时"的。
     """
     path = DATA / f"{city}_stores.csv"
     mtime = path.stat().st_mtime if path.exists() else 0.0
-    key = (city, cell, n, min_gap_m, min_demand_pct, min_score,
-           round(huff_weight, 2), sort_by)
+    key = (city, cell, n, min_gap_m, min_demand_pct, min_score, sort_by)
     hit = _cand_cache.get(key)
     if hit and hit[0] == mtime:
         return hit[1]
@@ -406,85 +456,61 @@ def top_candidates(city: str, n: int = 10, cell: float = 0.004,
     base = city_baseline(city)
     sd, sc, sn = _pools(base)
 
-    def pct(sorted_vals, v):
-        if not sorted_vals:
-            return 0.5
-        lo = bisect.bisect_left(sorted_vals, v)
-        hi = bisect.bisect_right(sorted_vals, v)
-        return (lo + 0.5 * (hi - lo)) / len(sorted_vals)
-
     cands = []
     lng = bbox["lng_min"]
     while lng <= bbox["lng_max"]:
         lat = bbox["lat_min"]
         while lat <= bbox["lat_max"]:
-            near_d = g["demand"].near(lng, lat, R_DEMAND)
-            if near_d:                       # 没人流设施的格子直接跳过（省时间）
-                d = sum(DEMAND_WEIGHT[r["category"]] for r in near_d)
-                p_d = pct(sd, d)
-                if p_d < min_demand_pct:     # 需求不够旺的格子不当候选
-                    lat += cell
-                    continue
-                c = len(g["coffee"].near(lng, lat, R_COMP))
-                near_km = g["coffee"].nearest_km(lng, lat)
-                fit = _dist_fit(near_km)
-                score = 0.60 * p_d + 0.25 * fit - 0.15 * pct(sc, c)
-                if near_km > 3:
-                    score = min(score, 0.34)
-                elif near_km > 1.5:
-                    score = min(score, 0.45)   # 太远：可能是没需求，不是空白好机会
-                score = max(0.0, min(1.0, score))
-                if score >= min_score:
-                    cands.append({"lng": round(lng, 6), "lat": round(lat, 6),
-                                  "score": round(score, 3), "demand": d,
-                                  "comp": c, "nearest_m": round(near_km * 1000)})
+            pi, pa = round(lng, 6), round(lat, 6)   # 列表和单点评分用同一坐标
+            m = point_metrics(city, pi, pa, g=g, sd=sd, sc=sc)
+            if m["demand_raw"] <= 0 or m["p_demand"] < min_demand_pct:
+                lat += cell
+                continue
+            score, rule = rule_score(m["p_demand"], m["p_comp"],
+                                     m["nearest_km"], m["demand_raw"])
+            score, rule = round(score, 3), round(rule, 3)
+            if score >= min_score:
+                cands.append({"lng": pi, "lat": pa, "score": score,
+                              "score_base": rule,
+                              "demand": round(m["demand_raw"], 1),
+                              "comp": m["comp_count"],
+                              "nearest_m": round(m["nearest_km"] * 1000)})
             lat += cell
         lng += cell
 
     cands.sort(key=lambda x: -x["score"])
 
-    # ---- 第二阶段：Huff 重排 ----
-    if cands and huff_weight > 0:
-        short = cands[:HUFF_SHORTLIST]
-        for c in short:
-            h = huff_share(city, c["lng"], c["lat"])
-            c["huff_share"] = round(h["share"], 4) if h else None
-            c["huff_expected"] = round(h["expected"], 2) if h else 0.0
-            c["huff_avg"] = round(h["avg_share"], 4) if h else None
-            c["comp_3km"] = h["n_comp_3km"] if h else None
-            c["score_base"] = c["score"]
-        mx = max((c["huff_expected"] for c in short), default=0.0) or 1.0
-        for c in short:
-            hn = c["huff_expected"] / mx
-            c["huff_norm"] = round(hn, 3)
-            c["score"] = round((1 - huff_weight) * c["score_base"]
-                               + huff_weight * hn, 3)
-        cands = short + cands[HUFF_SHORTLIST:]
-        cands.sort(key=lambda x: -x["score"])
-
-    # 给候选点补上模型分（训练好的小模型）
-    model = load_model(city)
-    if model:
-        for c in cands[:HUFF_SHORTLIST]:
-            p = model_prob(city, c["lng"], c["lat"])
-            c["model_prob"] = round(p, 4) if p is not None else None
-
     # 候选池的档位分布（说明"推荐"有多稀缺）
     dist: dict[str, int] = {"推荐": 0, "可以开": 0, "谨慎": 0, "不建议": 0}
     for c in cands:
-        lv, _ = _level(c["score"])
-        dist[lv] = dist.get(lv, 0) + 1
+        level, _ = _level(c["score"])
+        dist[level] = dist.get(level, 0) + 1
     _stats_cache[city] = (mtime, {"n": len(cands), **dist})
 
+    model = load_model(city)
     if sort_by == "model" and model:
-        cands.sort(key=lambda x: (-(x.get("model_prob") or 0), -x["score"]))
+        for c in cands[:MODEL_SHORTLIST]:
+            p = model_prob(city, c["lng"], c["lat"])
+            c["model_prob"] = round(p, 4) if p is not None else None
+        head = sorted(cands[:MODEL_SHORTLIST],
+                      key=lambda x: (-(x.get("model_prob") or 0), -x["score"]))
+        cands = head + cands[MODEL_SHORTLIST:]
 
     picked: list[dict] = []
     for c in cands:
         if all(_dist_km(c["lng"], c["lat"], p["lng"], p["lat"]) * 1000 >= min_gap_m
                for p in picked):
+            h = huff_share(city, c["lng"], c["lat"])
+            c["huff_share"] = round(h["share"], 4) if h else None
+            c["huff_expected"] = round(h["expected"], 2) if h else 0.0
+            c["huff_avg"] = round(h["avg_share"], 4) if h else None
+            c["comp_3km"] = h["n_comp_3km"] if h else None
+            if model and c.get("model_prob") is None:
+                p = model_prob(city, c["lng"], c["lat"])
+                c["model_prob"] = round(p, 4) if p is not None else None
             level, colour = _level(c["score"])
-            picked.append({**c, "level": level, "colour": colour, "rank": len(picked) + 1})
+            picked.append({**c, "level": level, "colour": colour,
+                           "rank": len(picked) + 1})
         if len(picked) >= n:
             break
 
@@ -531,7 +557,9 @@ def city_baseline(city: str, cell: float = 0.01) -> dict:
 
 
 # ---------------------------------------------------------------- 单点评估
+
 def evaluate(city: str, lng: float, lat: float) -> dict:
+    """评估一个点：评分与 top_candidates 同源（point_metrics + rule_score）。"""
     rows = load(city)
     bbox = BBOX.get(city)
     if not rows:
@@ -540,83 +568,44 @@ def evaluate(city: str, lng: float, lat: float) -> dict:
                      and bbox["lat_min"] <= lat <= bbox["lat_max"]):
         return {"ok": False, "error": "这个点不在研究范围内，请在城市区域内点击。"}
 
-    g = grids(city)
-    coffee = [r for r in rows if r.get("category") == "咖啡"]
+    m = point_metrics(city, lng, lat)
+    score, rule = rule_score(m["p_demand"], m["p_comp"], m["nearest_km"],
+                             m["demand_raw"])
+    score, rule = round(score, 3), round(rule, 3)
+    level, colour = _level(score)
 
-    near_demand = g["demand"].near(lng, lat, R_DEMAND)
-    near_comp = g["coffee"].near(lng, lat, R_COMP)
-
-    by_cat: dict[str, int] = {}
-    for r in near_demand:
-        by_cat[r["category"]] = by_cat.get(r["category"], 0) + 1
-    demand_score_raw = sum(DEMAND_WEIGHT[c] * n for c, n in by_cat.items())
-
-    nearest_km = min((_dist_km(lng, lat, r["lng_f"], r["lat_f"]) for r in coffee),
-                     default=5.0)
-    comp_count = len(near_comp)
-    comp_chain = sum(1 for r in near_comp
-                     if any(w.lower() in (r.get("name") or "").lower() for w in CHAIN_WORDS))
-    comp_rating = [float(r["rating"]) for r in near_comp
+    comp_chain = sum(1 for r in m["near_comp"]
+                     if any(w.lower() in (r.get("name") or "").lower()
+                            for w in CHAIN_WORDS))
+    comp_rating = [float(r["rating"]) for r in m["near_comp"]
                    if (r.get("rating") or "").strip().replace(".", "").isdigit()]
-
-    base = city_baseline(city)
-    sd, sc, sn = _pools(base)
-    p_demand = _percentile(sd, demand_score_raw)
-    p_comp = _percentile(sc, comp_count)
-    p_nearest = _percentile(sn, nearest_km)
-    if demand_score_raw <= 0:
-        p_demand = 0.0          # 一个人流设施都没有，不能靠"分位"糊过去
-
-    score = 0.60 * p_demand + 0.25 * _dist_fit(nearest_km) - 0.15 * p_comp
-    score_base = score
-
-    # Huff：这个点开一家店，能抢到多少需求
     huff = huff_share(city, lng, lat)
-    if huff:
-        # 用"份额"做微调：份额越高说明需求越容易被新点吃到
-        score = 0.75 * score + 0.25 * huff["share"]
-
-    # 模型分（训练好的小模型）
     prob = model_prob(city, lng, lat)
-
-    # 硬规则：没人流 → 直接低分；离同类太远 → 上限压到"谨慎"
-    if demand_score_raw <= 0:
-        score = 0.05
-    elif nearest_km > 3:
-        score = min(score, 0.34)
-    score = max(0.0, min(1.0, score))
-
-    if score >= 0.65:
-        level, colour = "推荐", "#16a34a"
-    elif score >= 0.5:
-        level, colour = "可以开", "#ca8a04"
-    elif score >= 0.35:
-        level, colour = "谨慎", "#ea580c"
-    else:
-        level, colour = "不建议", "#dc2626"
+    model = load_model(city)
 
     reasons = []
-    if demand_score_raw > 0:
+    if m["demand_raw"] > 0:
         desc = "、".join(f"{c} {n} 个" for c, n in
-                        sorted(by_cat.items(), key=lambda x: -DEMAND_WEIGHT[x[0]]))
-        reasons.append(f"周边 {R_DEMAND}m 有人流设施：{desc}（需求分 {demand_score_raw:.1f}，"
-                       f"全城前 {100 - p_demand * 100:.0f}%）。")
+                        sorted(m["by_cat"].items(), key=lambda x: -DEMAND_WEIGHT[x[0]]))
+        reasons.append(f"周边 {R_DEMAND}m 有人流设施：{desc}（需求分 {m['demand_raw']:.1f}，"
+                       f"全城前 {100 - m['p_demand'] * 100:.0f}%）。")
     else:
         reasons.append(f"周边 {R_DEMAND}m 内没有任何地铁/写字楼/商场，几乎没有人流来源。")
 
-    if comp_count == 0:
+    if m["comp_count"] == 0:
         reasons.append(f"周边 {R_COMP}m 没有同类咖啡店，属于空白区；"
-                       f"最近一家在 {nearest_km * 1000:.0f} 米外。")
+                       f"最近一家在 {m['nearest_km'] * 1000:.0f} 米外。")
     else:
-        reasons.append(f"周边 {R_COMP}m 已有 {comp_count} 家咖啡店"
-                       f"（其中连锁 {comp_chain} 家），竞争强度全城前 {100 - p_comp * 100:.0f}%。")
+        reasons.append(f"周边 {R_COMP}m 已有 {m['comp_count']} 家咖啡店"
+                       f"（其中连锁 {comp_chain} 家），竞争强度全城前 "
+                       f"{100 - m['p_comp'] * 100:.0f}%。")
 
-    if nearest_km < 0.2:
+    if m["nearest_km"] < 0.2:
         reasons.append("离最近的店不到 200 米：正面对打，除非有独特定位，否则不建议。")
-    elif nearest_km > 2:
+    elif m["nearest_km"] > 2:
         reasons.append("最近同类店超过 2 公里：可能是需求不足的区域，先确认人流再决定。")
     else:
-        reasons.append(f"离最近同类店 {nearest_km * 1000:.0f} 米，属于正常竞争距离。")
+        reasons.append(f"离最近同类店 {m['nearest_km'] * 1000:.0f} 米，属于正常竞争距离。")
 
     if comp_rating:
         avg = sum(comp_rating) / len(comp_rating)
@@ -624,9 +613,10 @@ def evaluate(city: str, lng: float, lat: float) -> dict:
                        f"{'对手口碑较强，需要有差异化' if avg >= 4.5 else '对手口碑一般，有机会靠品质切入'}。")
 
     if huff:
-        reasons.append(f"Huff 模型：以吸引力 {huff['a_new']:.1f}、距离衰减 β={huff['beta']:.1f} 计算，"
-                       f"新店可覆盖 {huff['covered']:.0f} 单位需求，"
-                       f"预计抢到其中 {huff['share'] * 100:.0f}%（绝对量 {huff['expected']:.1f}）。")
+        reasons.append(f"Huff 模型（只作市场空间参考，不参与评分）：吸引力 {huff['a_new']:.1f}、"
+                       f"距离衰减 β={huff['beta']:.1f}，新店可覆盖 {huff['covered']:.0f} 单位需求，"
+                       f"预计抢到其中 {huff['share'] * 100:.1f}%（期望需求 {huff['expected']:.1f}，"
+                       f"3km 内同类 {huff['n_comp_3km']} 家，平均份额 {huff['avg_share'] * 100:.1f}%）。")
 
     return {
         "ok": True,
@@ -634,26 +624,33 @@ def evaluate(city: str, lng: float, lat: float) -> dict:
         "lng": lng,
         "lat": lat,
         "score": round(score, 3),
-        "score_base": round(score_base, 3),
+        "score_base": round(rule, 3),
         "model_prob": (round(prob, 4) if prob is not None else None),
+        "model": ({"n_pos": model.get("n_pos"), "n_neg": model.get("n_neg"),
+                   "auc": model.get("auc_full"),
+                   "auc_spatial_cv": model.get("auc_spatial_cv"),
+                   "trained_at": model.get("trained_at")} if model else None),
         "huff": ({"share": round(huff["share"], 3),
                   "expected": round(huff["expected"], 2),
                   "covered": round(huff["covered"], 1),
+                  "avg_share": round(huff["avg_share"], 4),
+                  "n_comp_3km": huff["n_comp_3km"],
                   "beta": huff["beta"], "a_new": huff["a_new"]} if huff else None),
         "level": level,
         "colour": colour,
         "demand": {
-            "counts": by_cat,
-            "raw": round(demand_score_raw, 1),
-            "percentile": round(p_demand, 3),
+            "counts": m["by_cat"],
+            "raw": round(m["demand_raw"], 1),
+            "percentile": round(m["p_demand"], 3),
         },
         "competition": {
-            "count": comp_count,
+            "count": m["comp_count"],
             "chain": comp_chain,
-            "nearest_m": round(nearest_km * 1000),
-            "percentile": round(p_comp, 3),
-            "avg_rating": round(sum(comp_rating) / len(comp_rating), 2) if comp_rating else None,
+            "nearest_m": round(m["nearest_km"] * 1000),
+            "percentile": round(m["p_comp"], 3),
+            "avg_rating": (round(sum(comp_rating) / len(comp_rating), 2)
+                           if comp_rating else None),
         },
         "reasons": reasons,
-        "baseline_cells": base["n"],
+        "baseline_cells": city_baseline(city)["n"],
     }

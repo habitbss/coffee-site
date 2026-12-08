@@ -1,0 +1,9 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# 训练中间产物（tools/train_site_model.py 可重新生成）
+data/site_samples_*.csv
+
+# 本地缓存
+data/web_out/*.png.tmp

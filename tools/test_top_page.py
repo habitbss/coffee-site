@@ -17,7 +17,7 @@ html = get("/")
 checks = {
     "右侧容器 .side": 'class="side"' in html,
     "候选点列表 #toplist": 'id="toplist"' in html,
-    "自动刷新 setInterval": "setInterval(loadTop" in html,
+    "自动刷新 setInterval": "setInterval(window.loadTop" in html,
     "点击跳转 evalAt": "evalAt(parseFloat" in html,
     "调 /api/top": "/api/top?city=" in html,
 }
