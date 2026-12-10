@@ -26,8 +26,8 @@ def main():
     print(f"PAGE_REFRESH_SECONDS = {page_refresh} 秒 （整页重载，会重置地图）")
 
     checks = [
-        ("候选点间隔 300 秒", refresh == "300"),
-        ("整页重载 300 秒", page_refresh == "300"),
+        ("候选点间隔 86400 秒（24 小时）", refresh == "86400"),
+        ("整页重载 86400 秒（24 小时）", page_refresh == "86400"),
         ("meta 用的是 PAGE_REFRESH_SECONDS", "content=\"{PAGE_REFRESH_SECONDS}\"" in SRC),
         ("启动脚本用 REFRESH_SECONDS*1000", "REFRESH_SECONDS * 1000" in SRC),
         ("列表启动独立成块（leaflet 挂了也能跑）", "typeof window.loadTop" in SRC),

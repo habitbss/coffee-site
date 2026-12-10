@@ -443,9 +443,11 @@ def composite_score(rule: float, huff: dict | None, prob: float | None,
     只用来打破基础分接近时的平局，不会把量纲拉变形。
     硬规则（没人流、太偏）在最后再兜一次底。
     """
-    adj_h = huff_adjust(huff["share"], huff["avg_share"]) if huff else 0.0
-    adj_m = model_adjust(prob)
-    score = rule + adj_h + adj_m
+    # 先把三项各自四舍五入到 3 位再相加：列表分与弹窗拆解严格对得上，不会差 0.001
+    base = round(rule, 3)
+    adj_h = round(huff_adjust(huff["share"], huff["avg_share"]), 3) if huff else 0.0
+    adj_m = round(model_adjust(prob), 3)
+    score = base + adj_h + adj_m
     if demand_raw <= 0:
         score = 0.05
     elif nearest_km > 3:
@@ -453,9 +455,9 @@ def composite_score(rule: float, huff: dict | None, prob: float | None,
     elif nearest_km > 1.5:
         score = min(score, 0.45)
     return round(max(0.0, min(1.0, score)), 3), {
-        "base": round(rule, 3),
-        "huff": round(adj_h, 3),
-        "model": round(adj_m, 3),
+        "base": base,
+        "huff": adj_h,
+        "model": adj_m,
     }
 
 
@@ -649,7 +651,7 @@ def evaluate(city: str, lng: float, lat: float) -> dict:
         parts = [f"{n} {units.get(cat, '个')}{cat}" for cat, n in
                  sorted(m["by_cat"].items(), key=lambda x: -DEMAND_WEIGHT[x[0]])]
         top_pct = max(1, round((1 - m["p_demand"]) * 100))
-        reasons.append(f"附近 800 米有{'、'.join(parts)}，人气排全城前 {top_pct}%。")
+        reasons.append(f"附近 800 米有 {'、'.join(parts)}，人气排全城前 {top_pct}%。")
     else:
         reasons.append("附近 800 米没有地铁、写字楼、商场，几乎没有人流来源。")
 

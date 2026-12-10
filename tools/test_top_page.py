@@ -20,6 +20,12 @@ checks = {
     "自动刷新 setInterval": "setInterval(window.loadTop" in html,
     "点击跳转 evalAt": "evalAt(parseFloat" in html,
     "调 /api/top": "/api/top?city=" in html,
+    "没有右侧评估面板": 'id="verdict"' not in html,
+    "顶部状态行 #mapstatus": 'id="mapstatus"' in html,
+    "点击结果走地图弹窗": "L.popup(" in html and "pop.setContent(html)" in html,
+    "弹窗复制按钮": 'class="pcopy"' in html and "copyToClipboard(" in html,
+    "候选点每天刷新": "每天自动刷新" in html,
+    "已删除门店分布图": "/chart.png" not in html,
 }
 for k, v in checks.items():
     print(f"  {'OK  ' if v else 'FAIL'} {k}")

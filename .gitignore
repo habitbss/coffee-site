@@ -7,3 +7,10 @@ data/site_samples_*.csv
 
 # 本地缓存
 data/web_out/*.png.tmp
+data/_amap_cache/
+
+# 换数前的旧数据备份（本地保留，不进仓库）
+data/backup_*/
+
+# 高德 Web 服务 Key（不要提交到仓库）
+.amap_key

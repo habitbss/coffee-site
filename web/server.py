@@ -27,58 +27,74 @@ import site_eval
 from data_access import BBOX, cities, data_time, density_png, load, search, summary
 
 HOST, DEFAULT_PORT = "127.0.0.1", 5000
-REFRESH_SECONDS = 300         # 候选点列表刷新间隔（5 分钟，只更新列表，不动地图）
-PAGE_REFRESH_SECONDS = 86400  # 整页重载间隔（24 小时；只有它会重置地图视野）
+REFRESH_SECONDS = 86400       # 候选点列表刷新间隔（24 小时；数据没变时重算结果相同）
+PAGE_REFRESH_SECONDS = 86400  # 整页重载间隔（24 小时；会重置地图视野）
 STATIC_DIR = Path(__file__).resolve().parent / "static"   # leaflet 等本地静态文件
 
 CSS = """
-body{font-family:"Microsoft YaHei",Arial,sans-serif;margin:0;background:#f6f7f9;color:#222}
+body{font-family:"Microsoft YaHei",Arial,sans-serif;margin:0;background:#f6f7f9;color:#222;font-size:16px}
 header{background:#1f2d3d;color:#fff;padding:14px 22px;display:flex;gap:18px;align-items:center}
-header b{font-size:18px}
+header b{font-size:20px}
 nav a{color:#cfd8e3;text-decoration:none;margin-right:14px}
 nav a:hover{color:#fff}
 main{max-width:1080px;margin:18px auto;padding:0 16px}
 .cards{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .card{background:#fff;border:1px solid #e3e6ea;border-radius:8px;padding:12px 16px;min-width:150px}
-.card .k{color:#6b7785;font-size:14px}
-.card .v{font-size:24px;font-weight:700;margin-top:4px}
+.card .k{color:#6b7785;font-size:15px}
+.card .v{font-size:26px;font-weight:700;margin-top:4px}
 table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e3e6ea;border-radius:8px;overflow:hidden}
-th,td{padding:9px 10px;border-bottom:1px solid #eef0f3;font-size:15px;text-align:left}
+th,td{padding:9px 10px;border-bottom:1px solid #eef0f3;font-size:16px;text-align:left}
 th{background:#f2f4f7;color:#44505f}
 tr:hover td{background:#fafbfc}
-.hint{color:#6b7785;font-size:15px;margin:8px 0}
+.hint{color:#6b7785;font-size:16px;margin:8px 0}
 .warn{background:#fff6e5;border:1px solid #ffd591;padding:12px 14px;border-radius:8px}
 form{display:flex;gap:8px;margin:12px 0}
-input,select,button{padding:7px 10px;border:1px solid #ccd2da;border-radius:6px;font-size:15px}
+input,select,button{padding:7px 10px;border:1px solid #ccd2da;border-radius:6px;font-size:16px}
 button{background:#1f2d3d;color:#fff;border:0;cursor:pointer}
 a.pager{display:inline-block;padding:5px 10px;border:1px solid #ccd2da;border-radius:6px;color:#1f2d3d;text-decoration:none;margin-right:6px;font-size:15px}
 img{max-width:100%;border:1px solid #e3e6ea;border-radius:8px;background:#fff}
 .mapbox{background:#fff;border:1px solid #e3e6ea;border-radius:8px;padding:14px 16px;margin:18px 0}
-.mapwrap{display:flex;gap:16px;flex-wrap:wrap}
-#map{flex:2;min-width:420px;height:460px;border:1px solid #d6dbe2;border-radius:8px;cursor:crosshair;background:#f0f3f7}
-.side{flex:1;min-width:300px;max-width:400px;display:flex;flex-direction:column;gap:10px}
-.verdict{font-size:15px;line-height:1.75}
-.verdict ul{padding-left:18px;margin:8px 0}
-.verdict li{margin-bottom:6px}
-.score{font-size:24px;font-weight:700;margin-bottom:4px}
-.score span{font-size:16px;color:#44505f;font-weight:400}
-.topbox{border:1px solid #e3e6ea;border-radius:8px;padding:10px 12px;background:#fbfcfe}
-.tophead{display:flex;align-items:center;gap:8px;font-size:15px;margin-bottom:6px}
-.tophead .hint{margin:0;font-size:13px}
-.mini{margin-left:auto;padding:2px 8px;font-size:13px;background:#1f2d3d;color:#fff;
-      border:0;border-radius:4px;cursor:pointer}
-.tsort{margin-left:6px;font-size:13px;padding:2px 4px;border:1px solid #c9d2de;border-radius:4px;background:#fff}
-.leaflet-popup-content{font-size:15px;line-height:1.65}.toplist{list-style:none;padding:0;margin:0;max-height:300px;overflow:auto}
-.toplist li{padding:7px 9px;border:1px solid #e6e9ee;border-radius:6px;margin-bottom:6px;
-            cursor:pointer;background:#fff;font-size:15px}
+.mapwrap{display:flex;gap:16px;align-items:stretch;flex-wrap:wrap}
+#map{flex:2;min-width:420px;height:560px;border:1px solid #d6dbe2;border-radius:8px;cursor:crosshair;background:#f0f3f7}
+.side{flex:1;min-width:300px;max-width:400px;height:560px}
+.mapstatus{color:#b3261e;margin:0 0 8px}
+.mapstatus:empty{display:none}
+.score{font-size:28px;font-weight:700;margin-bottom:4px}
+.score span{font-size:18px;color:#44505f;font-weight:400}
+.topbox{border:1px solid #e3e6ea;border-radius:8px;padding:10px 12px;background:#fbfcfe;
+        height:100%;box-sizing:border-box;display:flex;flex-direction:column}
+.tophead{display:flex;align-items:baseline;gap:8px;font-size:16px;margin-bottom:4px}
+.tophead b{white-space:nowrap}
+.tophead #topupd{margin-left:auto;font-size:13px;white-space:nowrap;overflow:hidden;
+                 text-overflow:ellipsis;min-width:0;color:#8894a1}
+.topctl{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.mini{flex:none;margin-left:auto;padding:3px 10px;font-size:14px;background:#1f2d3d;color:#fff;
+      border:0;border-radius:4px;cursor:pointer;white-space:nowrap}
+.tsort{flex:1 1 auto;min-width:0;font-size:14px;padding:3px 4px;border:1px solid #c9d2de;border-radius:4px;background:#fff}
+.toplist{list-style:none;padding:0;margin:0;flex:1;min-height:0;overflow:auto}
+.toplist li{padding:6px 9px;border:1px solid #e6e9ee;border-radius:6px;margin-bottom:4px;
+            cursor:pointer;background:#fff;font-size:16px}
 .toplist li:hover{background:#eef4ff;border-color:#b9cdf0}
 .toplist .rk{font-weight:700;color:#1f2d3d;margin-right:6px}
 .toplist .lv{margin-right:6px;font-weight:600}
-.toplist .sc{color:#44505f;font-size:14px}
-.toplist .meta{color:#6b7785;font-size:13px;margin-top:3px}
-.legend{font-size:14px;color:#5a6673;margin-top:10px}
+.toplist .sc{color:#44505f;font-size:15px}
+.toplist .meta{color:#6b7785;font-size:14px;margin-top:2px}
+.legend{font-size:15px;color:#5a6673;margin-top:10px}
 .legend i{margin-right:4px}
-.leaflet-popup-content{font-size:15px;line-height:1.65}
+.leaflet-popup-content{font-size:17px;line-height:1.7}
+.leaflet-popup-content .hint{font-size:16px;margin:6px 0}
+.leaflet-popup-content .score{font-size:30px;margin-bottom:6px}
+.leaflet-popup-content .score span{font-size:19px}
+.leaflet-popup-content ul{margin:8px 0;padding-left:20px}
+.leaflet-popup-content li{margin:4px 0}
+.phead{display:flex;align-items:flex-start;gap:12px;justify-content:space-between}
+.pcopy{flex:none;padding:4px 12px;font-size:14px;background:#eef4ff;color:#1f2d3d;
+       border:1px solid #b9cdf0;border-radius:6px;cursor:pointer}
+.pcopy:hover{background:#dce9ff}
+@media (max-width:900px){
+  .side{height:auto;max-width:none}
+  .toplist{flex:none;max-height:320px}
+}
 """
 
 
@@ -92,8 +108,7 @@ def page(title, body, city=None, auto_refresh=False):
   <a href="/stores">门店列表</a>
   <a href="/api/summary">API</a>
 </nav><span style="margin-left:auto;font-size:14px;color:#cfd8e3">
-  数据时间：{data_time(city) if city else "—"} ｜ 候选点每 {REFRESH_SECONDS // 60} 分钟刷新
-  ｜ 地图每天重置一次
+  数据时间：{data_time(city) if city else "—"} ｜ 每天自动刷新（地图重置）
 </span></header><main>{body}</main></body></html>"""
 
 
@@ -147,15 +162,14 @@ def map_section(city):
 // 只报真正的脚本错误；图片/资源加载失败不算（否则图表 404 会误报）
 window.addEventListener('error', function (ev) {
   if (!ev.message) return;
-  var v = document.getElementById('verdict');
-  if (v) v.innerHTML = '<div class="warn">页面脚本出错：' + (ev.message || ev.type) +
-      '<br>打开 F12 控制台看详细信息。</div>';
+  var s = document.getElementById('mapstatus');
+  if (s) s.textContent = '页面脚本出错：' + (ev.message || ev.type) + '（F12 看详情）';
 }, true);
 </script>
 <script src="/static/leaflet.js?v=1"></script>
 <script>
 const CITY = __CITY__, BBOX = __BBOX__, COLORS = __COLORS__, POINTS = __POINTS__;
-const verdict = document.getElementById('verdict');
+const mapStatus = document.getElementById('mapstatus');
 const mapEl = document.getElementById('map');
 
 if (typeof L === 'undefined') {
@@ -173,7 +187,7 @@ if (typeof L === 'undefined') {
     mapEl.innerHTML = '<div style="padding:24px;color:#b3261e;line-height:1.8">' +
       '<b>Leaflet 没加载成功</b><br>请求 /static/leaflet.js 出错：' + e + '</div>';
   });
-  verdict.innerHTML = '<div class="warn">地图脚本未加载，评估不可用。</div>';
+  mapStatus.textContent = '地图脚本未加载，评估不可用。';
 } else {
   const map = L.map('map', {zoomControl: true, preferCanvas: true});
   map.setView(__CENTER__, 12);
@@ -190,8 +204,7 @@ if (typeof L === 'undefined') {
   tiles.on('tileerror', function () {
     if (!window.__tileWarned) {
       window.__tileWarned = 1;
-      verdict.innerHTML = '<div class="warn">底图瓦片加载失败（可能网络受限）。' +
-        '点位和点选评估仍然可用。</div>';
+      mapStatus.textContent = '底图瓦片加载失败（可能网络受限），点位和点选评估仍然可用。';
     }
   });
   tiles.addTo(map);
@@ -210,35 +223,74 @@ if (typeof L === 'undefined') {
     m.addTo(map);
   });
 
-  let pick = null;
+  let pick = null, pop = null;
+
+  // 复制到剪贴板：优先用 navigator.clipboard，失败时退回 textarea + execCommand。
+  function copyToClipboard(text, btn) {
+    function done() {
+      if (!btn) { return; }
+      const old = btn.textContent;
+      btn.textContent = '已复制';
+      setTimeout(function () { btn.textContent = old; }, 1200);
+    }
+    function fallback() {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); done(); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else {
+      fallback();
+    }
+  }
+
   async function evalAt(lat, lng, fly) {
     if (pick) { map.removeLayer(pick); }
     pick = L.circleMarker([lat, lng], {radius: 9, color: '#111', weight: 2,
                                        fillColor: '#fff', fillOpacity: 0.9}).addTo(map);
     if (fly) { map.setView([lat, lng], 15); }
 
-    verdict.innerHTML = '<div class="hint">计算中…</div>';
+    if (pop) { map.closePopup(pop); }
+    pop = L.popup({maxWidth: 380, minWidth: 300, autoPan: true}).setLatLng([lat, lng])
+      .setContent('<div class="hint">计算中…</div>').openOn(map);
     try {
       const url = '/api/site?city=' + encodeURIComponent(CITY) +
                   '&lng=' + lng.toFixed(6) + '&lat=' + lat.toFixed(6);
       const d = await (await fetch(url)).json();
-      if (!d.ok) { verdict.innerHTML = '<div class="warn">' + d.error + '</div>'; return; }
-      const modelLine = (d.model_prob === null || d.model_prob === undefined) ? ''
-        : '<div class="hint">和现有咖啡店的相似度：' +
-          (d.model_prob * 100).toFixed(0) + '%（仅供参考，不是成功率）</div>';
+      if (!d.ok) { pop.setContent('<div class="warn">' + d.error + '</div>'); return; }
+      const scoreStr = d.level + ' ' + (d.score * 100).toFixed(0) + ' 分';
+      const posStr = '位置 ' + d.lng.toFixed(4) + ', ' + d.lat.toFixed(4);
+      const modelStr = (d.model_prob === null || d.model_prob === undefined) ? ''
+        : '像现有门店的程度：' + (d.model_prob * 100).toFixed(0) +
+          '%（33% 为平均水平，越低越像新区）';
+      const footStr = '人气全城前 ' +
+        Math.max(1, Math.round((1 - d.demand.percentile) * 100)) + '% ｜ 3 公里内 ' +
+        (d.huff ? d.huff.n_comp_3km : '—') + ' 家咖啡店 ｜ 最近一家 ' +
+        d.competition.nearest_m + ' 米';
+      const copyText = [scoreStr, posStr, modelStr,
+                        d.reasons.map(function (x) { return '- ' + x; }).join('\\n'),
+                        footStr].filter(Boolean).join('\\n');
       const html =
-        '<div class="score" style="color:' + d.colour + '">' + d.level +
-        ' <span>' + (d.score * 100).toFixed(0) + ' 分</span></div>' +
-        '<div class="hint">位置 ' + d.lng.toFixed(4) + ', ' + d.lat.toFixed(4) + '</div>' +
-        modelLine +
+        '<div class="phead"><div class="score" style="color:' + d.colour + '">' +
+        scoreStr + '</div><button class="pcopy" type="button">复制</button></div>' +
+        '<div class="hint">' + posStr + '</div>' +
+        (modelStr ? '<div class="hint">' + modelStr + '</div>' : '') +
         '<ul>' + d.reasons.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>' +
-        '<div class="hint">人气全城前 ' + Math.max(1, Math.round((1 - d.demand.percentile) * 100)) +
-        '% ｜ 3 公里内 ' + (d.huff ? d.huff.n_comp_3km : '—') +
-        ' 家咖啡店 ｜ 最近一家 ' + d.competition.nearest_m + ' 米</div>';
-      verdict.innerHTML = html;
-      L.popup().setLatLng([lat, lng]).setContent(html).openOn(map);
+        '<div class="hint">' + footStr + '</div>';
+      pop.setContent(html);
+      const el = pop.getElement();
+      const btn = el ? el.querySelector('.pcopy') : null;
+      if (btn) {
+        btn.onclick = function (ev) { ev.stopPropagation(); copyToClipboard(copyText, btn); };
+      }
     } catch (err) {
-      verdict.innerHTML = '<div class="warn">请求失败：' + err + '</div>';
+      pop.setContent('<div class="warn">请求失败：' + err + '</div>');
     }
   }
 
@@ -272,7 +324,7 @@ if (typeof L === 'undefined') {
       if (!d.ok) { topList.innerHTML = '<li class="warn">' + d.error + '</li>'; topUpd.textContent = ''; return; }
       if (!d.items.length) {
         topList.innerHTML = '<li class="hint">当前数据下没有达到门槛的候选点。</li>';
-        topUpd.textContent = '更新于 ' + new Date().toLocaleTimeString();
+        topUpd.textContent = new Date().toLocaleTimeString() + ' 更新';
         return;
       }
       topList.innerHTML = d.items.map(function (it) {
@@ -281,7 +333,7 @@ if (typeof L === 'undefined') {
           huff = ' ｜ 市场空间 ' + (it.huff_share * 100).toFixed(1) + '%';
         }
         var model = (it.model_prob === null || it.model_prob === undefined) ? ''
-          : ' ｜ 相似度 ' + (it.model_prob * 100).toFixed(0) + '%';
+          : ' ｜ 像门店程度 ' + (it.model_prob * 100).toFixed(0) + '%';
         return '<li data-lat="' + it.lat + '" data-lng="' + it.lng + '">' +
           '<span class="rk">#' + it.rank + '</span>' +
           '<span class="lv" style="color:' + it.colour + '">' + it.level + '</span>' +
@@ -299,8 +351,8 @@ if (typeof L === 'undefined') {
         };
       });
       drawTop(d.items);
-      topUpd.textContent = '更新于 ' + new Date().toLocaleTimeString() +
-        ' ｜ 数据 ' + d.data_time.split(' ').pop();
+      topUpd.textContent = new Date().toLocaleTimeString() + ' 更新';
+      topUpd.title = '数据时间 ' + d.data_time;
     } catch (err) {
       topList.innerHTML = '<li class="warn">候选点加载失败：' + err + '</li>';
       topUpd.textContent = '';
@@ -327,26 +379,26 @@ if (typeof L === 'undefined') {
   <h3 style="margin:0 0 6px">🗺️ 选址评估：在地图上点一个位置</h3>
   <p class="hint">底图是高德（与点位同为 GCJ-02 坐标，不会偏移）。
      点任意位置，用已有的咖啡店 / 地铁站 / 写字楼 / 商场数据判断适不适合开店。</p>
+  <div id="mapstatus" class="hint mapstatus"></div>
   <div class="mapwrap">
     <div id="map"></div>
     <div class="side">
-      <div id="verdict" class="verdict">点击地图上的任意位置开始评估。</div>
       <div class="topbox">
         <div class="tophead">
           <b>🔥 候选点 Top10</b>
           <span id="topupd" class="hint">计算中…</span>
+        </div>
+        <div class="topctl">
           <select id="topsort" class="tsort">
             <option value="rule">按评分</option>
-            <option value="model">按相似度</option>
+            <option value="model">按像门店程度</option>
           </select>
           <button id="btnRefresh" class="mini">刷新</button>
         </div>
-        <p class="hint" style="margin:0 0 6px">分数 = 人气、距离、竞争三项；
-          市场空间 = 3 公里内新店能抢到的客流，相对同行平均是多少；
-          相似度 = 和现有咖啡店位置的接近程度（不是成功率）。</p>
+        <p class="hint" style="margin:0 0 6px">分数 = 人气、距离、竞争；市场空间 = 3km 客流；像门店程度 = 像不像老店。</p>
         <ol id="toplist" class="toplist"><li class="hint">正在按当前数据计算…</li></ol>
         <p id="topsum" class="hint"></p>
-        <p class="hint">点某一条 → 地图飞到该点并给出评估；列表每 {REFRESH_SECONDS // 60} 分钟按最新数据刷新，地图每天重置一次。</p>
+        <p class="hint">点一条看详情；每天自动刷新。</p>
       </div>
     </div>
   </div>
@@ -370,20 +422,6 @@ if (typeof L === 'undefined') {
   else window.addEventListener('load', start);
 }})();
 </script>"""
-
-
-def chart_block(city, summary_data):
-    """分布图：matplotlib 不可用时给出明确提示，而不是一个破图。"""
-    try:
-        png = density_png(city)
-    except Exception as exc:
-        return (f'<div class="warn">分布图生成失败：{type(exc).__name__}: {exc}</div>')
-    if not png:
-        return ('<div class="warn">分布图暂时不可用：<br>'
-                '① 没装 matplotlib（<code>pip install matplotlib</code>）；或 '
-                '② 这个城市还没有咖啡数据。</div>')
-    return (f'<img src="/chart.png?city={city}&t={summary_data["data_time"]}" '
-            f'alt="{city} 咖啡门店分布">')
 
 
 def render_home(qs):
@@ -427,8 +465,6 @@ def render_home(qs):
 </form>
 {cards}
 {map_section(city)}
-<h3 style="margin:18px 0 8px">门店分布</h3>
-{chart_block(city, s)}
 <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:18px">
   <div style="flex:1;min-width:280px">
     <h3>品类构成</h3>
