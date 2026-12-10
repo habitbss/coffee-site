@@ -68,6 +68,7 @@ def clear_cache():
     _cache.clear()
     _base_cache.clear()
     _grids.clear()
+    _scored_cache.clear()
 
 
 def _dist_km(lng1, lat1, lng2, lat2) -> float:
@@ -179,7 +180,7 @@ def _level(score: float):
 
 
 # ---------------------------------------------------------------- 实时 Top 候选点
-_cand_cache: dict[tuple, tuple[float, list]] = {}
+_scored_cache: dict[str, tuple[tuple, list, dict]] = {}
 
 # ---------------------------------------------------------------- Huff 模型
 # P_ij = (A_j / d_ij^β) / Σ_k (A_k / d_ik^β)
@@ -189,7 +190,9 @@ HUFF_R_KM = 3.0          # 只看 3km 内的需求点和竞品（截断，控制
 A_NEW = 4.0              # 新店吸引力代理（4.0 ≈ 评分 4 分的店）
 A_DEFAULT = 4.0          # 已有店没有评分时的默认吸引力
 A_CHAIN_BONUS = 1.15     # 连锁品牌吸引力加成
-MODEL_SHORTLIST = 200    # 按模型分排序时，只对评分前 200 的候选算模型分（性能折中）
+H_ADJ = 0.04             # 综合分里"市场空间"最多加减多少分
+M_ADJ = 0.04             # 综合分里"相似度"最多加减多少分
+CELL = 0.004             # 候选点扫描网格（约 440m）
 
 _huff_cache: dict[str, tuple[float, list]] = {}
 
@@ -303,9 +306,6 @@ def _pools(base: dict) -> tuple[list, list, list]:
     return sorted(demands), sorted(base["comp"]), sorted(base["nearest"])
 
 
-_stats_cache: dict[str, tuple[float, dict]] = {}
-
-
 FEATS = ["地铁800", "写字楼800", "商场800", "酒店800", "景区800",
          "需求强度800", "需求强度1500", "竞品聚簇800", "最近同类km"]
 
@@ -414,48 +414,61 @@ def rule_score(p_demand: float, p_comp: float, nearest_km: float,
     return max(0.0, min(1.0, score)), max(0.0, min(1.0, rule))
 
 
-def candidate_stats(city: str) -> dict:
-    """候选池的档位分布：全城筛出多少个点、其中各档几个。
+def huff_adjust(share: float, avg_share: float) -> float:
+    """市场空间修正：新店份额相对"周边同行平均份额"的差距，折成 ±H_ADJ。
 
-    为什么需要它：Top10 本身就是"最好的 10 个"，所以里面几乎不会有"不建议"。
-    真正说明稀缺性的是这个统计：例如"60 个候选里只有 3 个达到推荐线"。
+    share/avg - 1 > 0：这家新店比同行更能抢客（3km 内供给没饱和），加分；
+    < 0：3km 内店多、抢不过平均，减分。只做小幅修正，不让它盖过基础分。
     """
-    top_candidates(city)                      # 触发计算（会填 _stats_cache）
-    path = DATA / f"{city}_stores.csv"
-    mtime = path.stat().st_mtime if path.exists() else 0.0
-    hit = _stats_cache.get(city)
-    return hit[1] if hit and hit[0] == mtime else {"n": 0}
+    if not share or not avg_share:
+        return 0.0
+    return H_ADJ * max(-1.0, min(1.0, share / avg_share - 1.0))
 
 
-def top_candidates(city: str, n: int = 10, cell: float = 0.004,
-                   min_gap_m: float = 800, min_demand_pct: float = 0.5,
-                   min_score: float = 0.3, sort_by: str = "rule") -> list[dict]:
-    """全城扫格子，挑出评分最高的 n 个候选点（候选点之间至少隔 min_gap_m）。
+def model_adjust(prob: float | None) -> float:
+    """相似度修正：训练集正负样本约 1:2，所以 1/3 是"像不像门店"的分界。
 
-    评分口径与 evaluate() 完全一致（都调 point_metrics + rule_score），
-    所以列表里的分数就是点击后看到的分数，不会再有"两个分数"。
-
-    Huff 和模型分只给最终挑中的 n 个点算：Huff 要遍历上千个需求点，
-    全城算不动；按模型排序时也只对评分前 MODEL_SHORTLIST 个算模型分。
-
-    数据文件一变（mtime 变）就自动重算，所以列表是"实时"的。
+    prob = 1/3 → 0；越接近 1 最多 +M_ADJ；越接近 0 最多 -M_ADJ。
     """
-    path = DATA / f"{city}_stores.csv"
-    mtime = path.stat().st_mtime if path.exists() else 0.0
-    key = (city, cell, n, min_gap_m, min_demand_pct, min_score, sort_by)
-    hit = _cand_cache.get(key)
-    if hit and hit[0] == mtime:
-        return hit[1]
+    if prob is None:
+        return 0.0
+    return M_ADJ * max(-1.0, min(1.0, (prob - 1 / 3) / (2 / 3)))
 
+
+def composite_score(rule: float, huff: dict | None, prob: float | None,
+                    demand_raw: float, nearest_km: float) -> tuple[float, dict]:
+    """综合分 = 基础分 + 市场空间修正 + 相似度修正。
+
+    基础分（需求/距离/竞争）仍是主体；两个辅助信号各自最多 ±0.04，
+    只用来打破基础分接近时的平局，不会把量纲拉变形。
+    硬规则（没人流、太偏）在最后再兜一次底。
+    """
+    adj_h = huff_adjust(huff["share"], huff["avg_share"]) if huff else 0.0
+    adj_m = model_adjust(prob)
+    score = rule + adj_h + adj_m
+    if demand_raw <= 0:
+        score = 0.05
+    elif nearest_km > 3:
+        score = min(score, 0.34)
+    elif nearest_km > 1.5:
+        score = min(score, 0.45)
+    return round(max(0.0, min(1.0, score)), 3), {
+        "base": round(rule, 3),
+        "huff": round(adj_h, 3),
+        "model": round(adj_m, 3),
+    }
+
+
+def _scan_rules(city: str, cell: float, min_demand_pct: float,
+                min_score: float) -> list[dict]:
+    """只算基础分（快），作为综合分的候选池。"""
     rows = load(city)
     bbox = BBOX.get(city)
     if not rows or not bbox:
         return []
 
     g = grids(city)
-    base = city_baseline(city)
-    sd, sc, sn = _pools(base)
-
+    sd, sc, _ = _pools(city_baseline(city))
     cands = []
     lng = bbox["lng_min"]
     while lng <= bbox["lng_max"]:
@@ -468,53 +481,99 @@ def top_candidates(city: str, n: int = 10, cell: float = 0.004,
                 continue
             score, rule = rule_score(m["p_demand"], m["p_comp"],
                                      m["nearest_km"], m["demand_raw"])
-            score, rule = round(score, 3), round(rule, 3)
-            if score >= min_score:
-                cands.append({"lng": pi, "lat": pa, "score": score,
-                              "score_base": rule,
+            if round(score, 3) >= min_score:
+                cands.append({"lng": pi, "lat": pa,
+                              "score_base": round(rule, 3),
                               "demand": round(m["demand_raw"], 1),
                               "comp": m["comp_count"],
                               "nearest_m": round(m["nearest_km"] * 1000)})
             lat += cell
         lng += cell
+    cands.sort(key=lambda x: -x["score_base"])
+    return cands
 
+
+def _scored(city: str, cell: float = CELL, min_demand_pct: float = 0.5,
+            min_score: float = 0.3) -> tuple[list[dict], dict]:
+    """全城候选 + 综合分，按数据/模型 mtime 缓存。
+
+    为什么要全量算：排序、档位统计、点击弹窗必须同一口径；只给 Top10 算
+    会让"列表分"和"单点分"再次分叉。代价是首次请求几秒（深圳约 2770 个
+    候选），之后读写缓存；CSV 或模型一变自动重算。
+    """
+    path = DATA / f"{city}_stores.csv"
+    mtime = path.stat().st_mtime if path.exists() else 0.0
+    mpath = DATA / f"site_model_{city}.json"
+    mmtime = mpath.stat().st_mtime if mpath.exists() else 0.0
+    key = (cell, min_demand_pct, min_score, mtime, mmtime)
+    hit = _scored_cache.get(city)
+    if hit and hit[0] == key:
+        return hit[1], hit[2]
+
+    cands = _scan_rules(city, cell, min_demand_pct, min_score)
+    has_model = load_model(city) is not None
+    for c in cands:
+        h = huff_share(city, c["lng"], c["lat"])
+        p = model_prob(city, c["lng"], c["lat"]) if has_model else None
+        final, detail = composite_score(c["score_base"], h, p,
+                                        c["demand"], c["nearest_m"] / 1000.0)
+        level, colour = _level(final)
+        c.update({
+            "score": final,
+            "score_detail": detail,
+            "huff_share": round(h["share"], 4) if h else None,
+            "huff_expected": round(h["expected"], 2) if h else 0.0,
+            "huff_avg": round(h["avg_share"], 4) if h else None,
+            "comp_3km": h["n_comp_3km"] if h else None,
+            "model_prob": round(p, 4) if p is not None else None,
+            "level": level,
+            "colour": colour,
+        })
+
+    # 修正后可能跌破候选线（例如相似度扣分），统一按最终分再筛一次
+    cands = [c for c in cands if c["score"] >= min_score]
     cands.sort(key=lambda x: -x["score"])
 
-    # 候选池的档位分布（说明"推荐"有多稀缺）
     dist: dict[str, int] = {"推荐": 0, "可以开": 0, "谨慎": 0, "不建议": 0}
     for c in cands:
-        level, _ = _level(c["score"])
-        dist[level] = dist.get(level, 0) + 1
-    _stats_cache[city] = (mtime, {"n": len(cands), **dist})
+        dist[c["level"]] += 1
+    stats = {"n": len(cands), **dist}
+    _scored_cache[city] = (key, cands, stats)
+    return cands, stats
 
-    model = load_model(city)
-    if sort_by == "model" and model:
-        for c in cands[:MODEL_SHORTLIST]:
-            p = model_prob(city, c["lng"], c["lat"])
-            c["model_prob"] = round(p, 4) if p is not None else None
-        head = sorted(cands[:MODEL_SHORTLIST],
-                      key=lambda x: (-(x.get("model_prob") or 0), -x["score"]))
-        cands = head + cands[MODEL_SHORTLIST:]
+
+def candidate_stats(city: str) -> dict:
+    """候选池的档位分布：全城筛出多少个点、其中各档几个。
+
+    为什么需要它：Top10 本身就是"最好的 10 个"，所以里面几乎不会有"不建议"。
+    真正说明稀缺性的是这个统计：例如"60 个候选里只有 3 个达到推荐线"。
+    """
+    _, stats = _scored(city)
+    return stats
+
+
+def top_candidates(city: str, n: int = 10, cell: float = CELL,
+                   min_gap_m: float = 800, min_demand_pct: float = 0.5,
+                   min_score: float = 0.3, sort_by: str = "rule") -> list[dict]:
+    """全城扫格子，挑出综合分最高的 n 个候选点（点之间至少隔 min_gap_m）。
+
+    综合分 = 基础分 + 市场空间修正(±0.04) + 相似度修正(±0.04)，
+    与 evaluate() 调同一个 composite_score，所以列表分 = 点击后的分。
+
+    候选池只保留基础分 >= min_score 的点（默认 0.3），综合分可能再筛一次。
+    按模型排序时直接用已经算好的 model_prob，不再有"只算前 200 名"的近似。
+    """
+    cands, _ = _scored(city, cell, min_demand_pct, min_score)
+    if sort_by == "model":
+        cands = sorted(cands, key=lambda x: (-(x.get("model_prob") or 0), -x["score"]))
 
     picked: list[dict] = []
     for c in cands:
         if all(_dist_km(c["lng"], c["lat"], p["lng"], p["lat"]) * 1000 >= min_gap_m
                for p in picked):
-            h = huff_share(city, c["lng"], c["lat"])
-            c["huff_share"] = round(h["share"], 4) if h else None
-            c["huff_expected"] = round(h["expected"], 2) if h else 0.0
-            c["huff_avg"] = round(h["avg_share"], 4) if h else None
-            c["comp_3km"] = h["n_comp_3km"] if h else None
-            if model and c.get("model_prob") is None:
-                p = model_prob(city, c["lng"], c["lat"])
-                c["model_prob"] = round(p, 4) if p is not None else None
-            level, colour = _level(c["score"])
-            picked.append({**c, "level": level, "colour": colour,
-                           "rank": len(picked) + 1})
+            picked.append({**c, "rank": len(picked) + 1})
         if len(picked) >= n:
             break
-
-    _cand_cache[key] = (mtime, picked)
     return picked
 
 
@@ -559,7 +618,7 @@ def city_baseline(city: str, cell: float = 0.01) -> dict:
 # ---------------------------------------------------------------- 单点评估
 
 def evaluate(city: str, lng: float, lat: float) -> dict:
-    """评估一个点：评分与 top_candidates 同源（point_metrics + rule_score）。"""
+    """评估一个点：与 top_candidates 调同一个 composite_score，分数必然一致。"""
     rows = load(city)
     bbox = BBOX.get(city)
     if not rows:
@@ -569,9 +628,13 @@ def evaluate(city: str, lng: float, lat: float) -> dict:
         return {"ok": False, "error": "这个点不在研究范围内，请在城市区域内点击。"}
 
     m = point_metrics(city, lng, lat)
-    score, rule = rule_score(m["p_demand"], m["p_comp"], m["nearest_km"],
-                             m["demand_raw"])
-    score, rule = round(score, 3), round(rule, 3)
+    _, rule = rule_score(m["p_demand"], m["p_comp"], m["nearest_km"],
+                         m["demand_raw"])
+    huff = huff_share(city, lng, lat)
+    prob = model_prob(city, lng, lat)
+    model = load_model(city)
+    score, detail = composite_score(round(rule, 3), huff, prob, m["demand_raw"],
+                                    m["nearest_km"])
     level, colour = _level(score)
 
     comp_chain = sum(1 for r in m["near_comp"]
@@ -579,52 +642,59 @@ def evaluate(city: str, lng: float, lat: float) -> dict:
                             for w in CHAIN_WORDS))
     comp_rating = [float(r["rating"]) for r in m["near_comp"]
                    if (r.get("rating") or "").strip().replace(".", "").isdigit()]
-    huff = huff_share(city, lng, lat)
-    prob = model_prob(city, lng, lat)
-    model = load_model(city)
 
     reasons = []
     if m["demand_raw"] > 0:
-        desc = "、".join(f"{c} {n} 个" for c, n in
-                        sorted(m["by_cat"].items(), key=lambda x: -DEMAND_WEIGHT[x[0]]))
-        reasons.append(f"周边 {R_DEMAND}m 有人流设施：{desc}（需求分 {m['demand_raw']:.1f}，"
-                       f"全城前 {100 - m['p_demand'] * 100:.0f}%）。")
+        units = {"地铁站": "个", "写字楼": "栋", "商场": "家", "酒店": "家", "景区": "个"}
+        parts = [f"{n} {units.get(cat, '个')}{cat}" for cat, n in
+                 sorted(m["by_cat"].items(), key=lambda x: -DEMAND_WEIGHT[x[0]])]
+        top_pct = max(1, round((1 - m["p_demand"]) * 100))
+        reasons.append(f"附近 800 米有{'、'.join(parts)}，人气排全城前 {top_pct}%。")
     else:
-        reasons.append(f"周边 {R_DEMAND}m 内没有任何地铁/写字楼/商场，几乎没有人流来源。")
+        reasons.append("附近 800 米没有地铁、写字楼、商场，几乎没有人流来源。")
 
     if m["comp_count"] == 0:
-        reasons.append(f"周边 {R_COMP}m 没有同类咖啡店，属于空白区；"
-                       f"最近一家在 {m['nearest_km'] * 1000:.0f} 米外。")
+        reasons.append(f"500 米内没有其他咖啡店，最近一家在 "
+                       f"{m['nearest_km'] * 1000:.0f} 米外。")
     else:
-        reasons.append(f"周边 {R_COMP}m 已有 {m['comp_count']} 家咖啡店"
-                       f"（其中连锁 {comp_chain} 家），竞争强度全城前 "
-                       f"{100 - m['p_comp'] * 100:.0f}%。")
+        chain = f"，其中 {comp_chain} 家是连锁品牌" if comp_chain else ""
+        reasons.append(f"500 米内已有 {m['comp_count']} 家咖啡店{chain}，"
+                       f"最近一家 {m['nearest_km'] * 1000:.0f} 米。")
 
-    if m["nearest_km"] < 0.2:
-        reasons.append("离最近的店不到 200 米：正面对打，除非有独特定位，否则不建议。")
+    if m["nearest_km"] < 0.15:
+        reasons.append("离同行太近，基本是正面抢客，除非产品很有特色，否则不建议。")
     elif m["nearest_km"] > 2:
-        reasons.append("最近同类店超过 2 公里：可能是需求不足的区域，先确认人流再决定。")
+        reasons.append("最近一家店在 2 公里外，周围可能人气不足，开之前最好去现场看看。")
     else:
-        reasons.append(f"离最近同类店 {m['nearest_km'] * 1000:.0f} 米，属于正常竞争距离。")
+        reasons.append("和同行保持着合适的距离，既能借到咖啡客，又不用贴身打价格战。")
 
     if comp_rating:
         avg = sum(comp_rating) / len(comp_rating)
-        reasons.append(f"周边竞品平均评分 {avg:.1f}，"
-                       f"{'对手口碑较强，需要有差异化' if avg >= 4.5 else '对手口碑一般，有机会靠品质切入'}。")
+        reasons.append(f"周边咖啡店平均评分 {avg:.1f}，"
+                       f"{'对手口碑较强，需要做出差异化' if avg >= 4.5 else '对手口碑一般，可以靠品质切入'}。")
 
-    if huff:
-        reasons.append(f"Huff 模型（只作市场空间参考，不参与评分）：吸引力 {huff['a_new']:.1f}、"
-                       f"距离衰减 β={huff['beta']:.1f}，新店可覆盖 {huff['covered']:.0f} 单位需求，"
-                       f"预计抢到其中 {huff['share'] * 100:.1f}%（期望需求 {huff['expected']:.1f}，"
-                       f"3km 内同类 {huff['n_comp_3km']} 家，平均份额 {huff['avg_share'] * 100:.1f}%）。")
+    if huff and huff["avg_share"] > 0:
+        ratio = huff["share"] / huff["avg_share"]
+        n3 = huff["n_comp_3km"]
+        if n3 <= 2:
+            reasons.append(f"3 公里内只有 {n3} 家咖啡店，新店能覆盖大部分客流，市场空间很大。")
+        elif ratio >= 1.25:
+            reasons.append(f"3 公里内有 {n3} 家咖啡店，但新店离人流更近，"
+                           f"预计能抢到的客流比同行平均多 {(ratio - 1) * 100:.0f}%，空间还没饱和。")
+        elif ratio <= 0.75:
+            reasons.append(f"3 公里内有 {n3} 家咖啡店，新店预计只能抢到同行平均的 "
+                           f"{ratio * 100:.0f}%，抢客会比较吃力。")
+        else:
+            reasons.append(f"3 公里内有 {n3} 家咖啡店，新店能抢到的客流和同行平均差不多。")
 
     return {
         "ok": True,
         "city": city,
         "lng": lng,
         "lat": lat,
-        "score": round(score, 3),
+        "score": score,
         "score_base": round(rule, 3),
+        "score_detail": detail,
         "model_prob": (round(prob, 4) if prob is not None else None),
         "model": ({"n_pos": model.get("n_pos"), "n_neg": model.get("n_neg"),
                    "auc": model.get("auc_full"),

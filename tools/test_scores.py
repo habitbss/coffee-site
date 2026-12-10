@@ -47,6 +47,17 @@ def main():
               "OK" if not bad else f"FAIL {bad[:2]}")
         ok &= not bad
 
+        # 2b) 综合分必须等于"规则分 + Huff 修正 + 模型修正"
+        bad_detail = []
+        for c in top:
+            d = c.get("score_detail") or {}
+            parts = d.get("base", 0) + d.get("huff", 0) + d.get("model", 0)
+            if abs(parts - c["score"]) > 1e-9:
+                bad_detail.append((c["rank"], parts, c["score"]))
+        print(f"  综合分拆解一致：{len(top) - len(bad_detail)}/{len(top)}",
+              "OK" if not bad_detail else f"FAIL {bad_detail[:2]}")
+        ok &= not bad_detail
+
         # 3) 候选点之间仍满足 800m 间隔
         gaps = []
         for i, a in enumerate(top):
@@ -67,7 +78,7 @@ def main():
 
         for c in top[:5]:
             print(f"    #{c['rank']} {c['level']} {c['score']:.3f} | "
-                  f"Huff {c['huff_share'] * 100:.1f}% | 模型 {c['model_prob']:.0%} | "
+                  f"市场空间 {c['huff_share'] * 100:.1f}% | 相似度 {c['model_prob']:.0%} | "
                   f"需求 {c['demand']:.0f} 竞争 {c['comp']} 最近 {c['nearest_m']}m")
 
     r = se.evaluate("深圳", 114.06, 22.54)

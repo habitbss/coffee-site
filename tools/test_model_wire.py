@@ -31,8 +31,8 @@ def main():
               "✅" if with_model else "❌")
         ok &= bool(with_model)
         for c in top[:3]:
-            print(f"    #{c['rank']} 评分 {c['score']:.2f} ｜ 模型 "
-                  f"{(c.get('model_prob') or 0) * 100:.0f}% ｜ Huff "
+            print(f"    #{c['rank']} 综合分 {c['score']:.2f} ｜ 相似度 "
+                  f"{(c.get('model_prob') or 0) * 100:.0f}% ｜ 市场空间 "
                   f"{c['huff_share'] * 100:.1f}%")
 
         r = se.evaluate(city, top[0]["lng"], top[0]["lat"])

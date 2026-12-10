@@ -28,7 +28,7 @@ from data_access import BBOX, cities, data_time, density_png, load, search, summ
 
 HOST, DEFAULT_PORT = "127.0.0.1", 5000
 REFRESH_SECONDS = 300         # 候选点列表刷新间隔（5 分钟，只更新列表，不动地图）
-PAGE_REFRESH_SECONDS = 300    # 整页重载间隔（5 分钟，会让地图重置回默认视野）
+PAGE_REFRESH_SECONDS = 86400  # 整页重载间隔（24 小时；只有它会重置地图视野）
 STATIC_DIR = Path(__file__).resolve().parent / "static"   # leaflet 等本地静态文件
 
 CSS = """
@@ -68,12 +68,7 @@ img{max-width:100%;border:1px solid #e3e6ea;border-radius:8px;background:#fff}
 .mini{margin-left:auto;padding:2px 8px;font-size:13px;background:#1f2d3d;color:#fff;
       border:0;border-radius:4px;cursor:pointer}
 .tsort{margin-left:6px;font-size:13px;padding:2px 4px;border:1px solid #c9d2de;border-radius:4px;background:#fff}
-.modelbox{margin-top:10px;border:1px solid #e3e6ea;border-radius:8px;padding:10px 12px;background:#fbfcfe;font-size:15px}
-.modelbox summary{cursor:pointer;font-weight:700;color:#1f2d3d}
-.mtab{border-collapse:collapse;margin-top:8px;width:100%;font-size:14px}
-.mtab th,.mtab td{border-bottom:1px solid #e8ebef;padding:5px 6px;text-align:left}
-.mtab th{background:#f2f5f9;font-weight:600}
-.toplist{list-style:none;padding:0;margin:0;max-height:300px;overflow:auto}
+.leaflet-popup-content{font-size:15px;line-height:1.65}.toplist{list-style:none;padding:0;margin:0;max-height:300px;overflow:auto}
 .toplist li{padding:7px 9px;border:1px solid #e6e9ee;border-radius:6px;margin-bottom:6px;
             cursor:pointer;background:#fff;font-size:15px}
 .toplist li:hover{background:#eef4ff;border-color:#b9cdf0}
@@ -98,41 +93,8 @@ def page(title, body, city=None, auto_refresh=False):
   <a href="/api/summary">API</a>
 </nav><span style="margin-left:auto;font-size:14px;color:#cfd8e3">
   数据时间：{data_time(city) if city else "—"} ｜ 候选点每 {REFRESH_SECONDS // 60} 分钟刷新
-  ｜ 地图每 {PAGE_REFRESH_SECONDS // 60} 分钟重置
+  ｜ 地图每天重置一次
 </span></header><main>{body}</main></body></html>"""
-
-
-EXPLAIN = {
-    "地铁800": "800m 内地铁站数（多了不一定好，地铁口多是过路客）",
-    "写字楼800": "800m 内写字楼数（工作日客群）",
-    "商场800": "800m 内商场数（周末客群）",
-    "酒店800": "800m 内酒店数（旅游城市重要）",
-    "景区800": "800m 内景区数（旅游城市重要）",
-    "需求强度800": "800m 内加权人流强度",
-    "需求强度1500": "1.5km 内加权人流强度（最稳定的指标）",
-    "竞品聚簇800": "800m 内其他咖啡店数（成行成市更容易活）",
-    "最近同类km": "到最近一家咖啡店的距离（负权重＝越近越像门店）",
-}
-
-
-def model_block(city):
-    """页面上展示"模型是什么"：9 个权重 + 一句人话解释。"""
-    m = site_eval.load_model(city)
-    if not m:
-        return ""
-    rows = "".join(
-        f"<tr><td>{name}</td><td style='text-align:right'>{w:+.3f}</td>"
-        f"<td>{EXPLAIN.get(name, '')}</td></tr>"
-        for name, w in zip(m["features"], m["weights"]))
-    return f"""<details class="modelbox">
-      <summary>🧠 这个"模型分"是怎么算的（点开看 9 个权重）</summary>
-      <p class="hint">用 {m['n_pos']} 家已有门店（正样本）+ {m['n_neg']} 个没开店的位置（负样本）训练；
-      权重为负 = 这个数越大越不像门店位置。AUC {m['auc_full']:.2f}
-      （0.5=瞎猜，1=完美），训练于 {m['trained_at']}。</p>
-      <table class="mtab"><tr><th>因素</th><th>权重</th><th>怎么理解</th></tr>{rows}</table>
-      <p class="hint">模型分 = 这 9 个数字按权重加权求和，再压到 0~100%：
-      表示"这个位置有多像已经有咖啡店的地方"，不代表一定赚钱。</p>
-    </details>"""
 
 
 def map_section(city):
@@ -261,22 +223,18 @@ if (typeof L === 'undefined') {
                   '&lng=' + lng.toFixed(6) + '&lat=' + lat.toFixed(6);
       const d = await (await fetch(url)).json();
       if (!d.ok) { verdict.innerHTML = '<div class="warn">' + d.error + '</div>'; return; }
-      const modelMeta = d.model
-        ? '（用 ' + d.model.n_pos + ' 家门店训练，AUC ' +
-          Number(d.model.auc).toFixed(2) + '）'
-        : '';
       const modelLine = (d.model_prob === null || d.model_prob === undefined) ? ''
-        : '<div class="hint">选址模型分 ' + (d.model_prob * 100).toFixed(0) +
-          '%（与已有门店位置的相似度，不是开店成功率）' + modelMeta + '</div>';
+        : '<div class="hint">和现有咖啡店的相似度：' +
+          (d.model_prob * 100).toFixed(0) + '%（仅供参考，不是成功率）</div>';
       const html =
         '<div class="score" style="color:' + d.colour + '">' + d.level +
         ' <span>' + (d.score * 100).toFixed(0) + ' 分</span></div>' +
         '<div class="hint">位置 ' + d.lng.toFixed(4) + ', ' + d.lat.toFixed(4) + '</div>' +
         modelLine +
         '<ul>' + d.reasons.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>' +
-        '<div class="hint">需求分位 ' + (d.demand.percentile * 100).toFixed(0) +
-        '% ｜ 竞争分位 ' + (d.competition.percentile * 100).toFixed(0) +
-        '% ｜ 最近同类 ' + d.competition.nearest_m + ' m</div>';
+        '<div class="hint">人气全城前 ' + Math.max(1, Math.round((1 - d.demand.percentile) * 100)) +
+        '% ｜ 3 公里内 ' + (d.huff ? d.huff.n_comp_3km : '—') +
+        ' 家咖啡店 ｜ 最近一家 ' + d.competition.nearest_m + ' 米</div>';
       verdict.innerHTML = html;
       L.popup().setLatLng([lat, lng]).setContent(html).openOn(map);
     } catch (err) {
@@ -320,10 +278,10 @@ if (typeof L === 'undefined') {
       topList.innerHTML = d.items.map(function (it) {
         var huff = '';
         if (it.huff_share !== null && it.huff_share !== undefined) {
-          huff = ' ｜ Huff ' + (it.huff_share * 100).toFixed(1) + '%';
+          huff = ' ｜ 市场空间 ' + (it.huff_share * 100).toFixed(1) + '%';
         }
         var model = (it.model_prob === null || it.model_prob === undefined) ? ''
-          : ' ｜ 模型 ' + (it.model_prob * 100).toFixed(0) + '%';
+          : ' ｜ 相似度 ' + (it.model_prob * 100).toFixed(0) + '%';
         return '<li data-lat="' + it.lat + '" data-lng="' + it.lng + '">' +
           '<span class="rk">#' + it.rank + '</span>' +
           '<span class="lv" style="color:' + it.colour + '">' + it.level + '</span>' +
@@ -379,17 +337,17 @@ if (typeof L === 'undefined') {
           <span id="topupd" class="hint">计算中…</span>
           <select id="topsort" class="tsort">
             <option value="rule">按评分</option>
-            <option value="model">按模型分</option>
+            <option value="model">按相似度</option>
           </select>
           <button id="btnRefresh" class="mini">刷新</button>
         </div>
-        <p class="hint" style="margin:0 0 6px">分 = 需求/距离/竞争三项打分；Huff 份额 =
-          3km 内新店预计能抢到的需求占比；模型分 = 与已有门店位置的相似度（不是成功率）。</p>
+        <p class="hint" style="margin:0 0 6px">分数 = 人气、距离、竞争三项；
+          市场空间 = 3 公里内新店能抢到的客流，相对同行平均是多少；
+          相似度 = 和现有咖啡店位置的接近程度（不是成功率）。</p>
         <ol id="toplist" class="toplist"><li class="hint">正在按当前数据计算…</li></ol>
         <p id="topsum" class="hint"></p>
-        <p class="hint">点某一条 → 地图飞到该点并给出评估；每 {REFRESH_SECONDS // 60} 分钟按最新数据自动刷新。</p>
+        <p class="hint">点某一条 → 地图飞到该点并给出评估；列表每 {REFRESH_SECONDS // 60} 分钟按最新数据刷新，地图每天重置一次。</p>
       </div>
-      {model_block(city)}
     </div>
   </div>
   <div class="legend">{legend}</div>
@@ -623,6 +581,17 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_PORT
+
+    # 后台预热：深圳全量算综合分要几秒，先算好，第一屏就不用干等。
+    def warm():
+        for c in cities():
+            try:
+                site_eval.top_candidates(c)
+                site_eval.candidate_stats(c)
+            except Exception:
+                pass
+    threading.Thread(target=warm, daemon=True).start()
+
     srv = ThreadingHTTPServer((HOST, port), Handler)
     print(f"服务已启动： http://{HOST}:{port}")
     print(f"数据目录： {DATA_DIR}")

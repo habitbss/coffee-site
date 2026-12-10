@@ -37,14 +37,19 @@ def main():
         print(f"  咖啡店数：500m {m['comp_count']} 家 ｜ 1km {len(comp1000)} 家 ｜ "
               f"2km {len(comp2000)} 家")
         print(f"  最近同类 {c['nearest_m']} m")
-        print(f"  Huff 份额 {c['huff_share'] * 100:.1f}%（同类均值 {c['huff_avg'] * 100:.1f}%，"
+        print(f"  Huff 份额（市场空间）{c['huff_share'] * 100:.1f}%"
+              f"（同类均值 {c['huff_avg'] * 100:.1f}%，"
               f"3km 内 {c['comp_3km']} 家，期望需求 {c['huff_expected']}）")
-        print(f"  模型分 {c['model_prob'] * 100:.1f}%")
+        print(f"  模型分（相似度）{c['model_prob'] * 100:.1f}%")
         print(f"  构成：需求分位 {m['p_demand']:.2f} ｜ "
               f"距离合适度 {se._dist_fit(m['nearest_km']):.2f}"
               f"（最近 {c['nearest_m']}m）｜ 竞争分位 {m['p_comp']:.2f}")
-        print(f"        = 0.60×{m['p_demand']:.2f} + 0.25×{se._dist_fit(m['nearest_km']):.2f} "
+        print(f"        规则分 = 0.60×{m['p_demand']:.2f} + 0.25×{se._dist_fit(m['nearest_km']):.2f} "
               f"− 0.15×{m['p_comp']:.2f} = {c['score_base']:.3f}")
+        detail = c.get("score_detail") or {}
+        print(f"        综合分 = {detail.get('base', c['score_base']):.3f} "
+              f"＋ Huff {detail.get('huff', 0):+.3f} "
+              f"＋ 模型 {detail.get('model', 0):+.3f} = {c['score']:.3f}")
 
     print(f"\n全城网格 {base['n']} 个；需求**中位数** "
           f"{sorted(base['demand'])[len(base['demand']) // 2]:.0f}，"
