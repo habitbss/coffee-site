@@ -40,49 +40,50 @@ nav a:hover{color:#fff}
 main{max-width:1080px;margin:18px auto;padding:0 16px}
 .cards{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .card{background:#fff;border:1px solid #e3e6ea;border-radius:8px;padding:12px 16px;min-width:150px}
-.card .k{color:#6b7785;font-size:12px}
-.card .v{font-size:22px;font-weight:700;margin-top:4px}
+.card .k{color:#6b7785;font-size:14px}
+.card .v{font-size:24px;font-weight:700;margin-top:4px}
 table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e3e6ea;border-radius:8px;overflow:hidden}
-th,td{padding:8px 10px;border-bottom:1px solid #eef0f3;font-size:13px;text-align:left}
+th,td{padding:9px 10px;border-bottom:1px solid #eef0f3;font-size:15px;text-align:left}
 th{background:#f2f4f7;color:#44505f}
 tr:hover td{background:#fafbfc}
-.hint{color:#6b7785;font-size:13px;margin:8px 0}
+.hint{color:#6b7785;font-size:15px;margin:8px 0}
 .warn{background:#fff6e5;border:1px solid #ffd591;padding:12px 14px;border-radius:8px}
 form{display:flex;gap:8px;margin:12px 0}
-input,select,button{padding:7px 10px;border:1px solid #ccd2da;border-radius:6px;font-size:13px}
+input,select,button{padding:7px 10px;border:1px solid #ccd2da;border-radius:6px;font-size:15px}
 button{background:#1f2d3d;color:#fff;border:0;cursor:pointer}
-a.pager{display:inline-block;padding:5px 10px;border:1px solid #ccd2da;border-radius:6px;color:#1f2d3d;text-decoration:none;margin-right:6px;font-size:13px}
+a.pager{display:inline-block;padding:5px 10px;border:1px solid #ccd2da;border-radius:6px;color:#1f2d3d;text-decoration:none;margin-right:6px;font-size:15px}
 img{max-width:100%;border:1px solid #e3e6ea;border-radius:8px;background:#fff}
 .mapbox{background:#fff;border:1px solid #e3e6ea;border-radius:8px;padding:14px 16px;margin:18px 0}
 .mapwrap{display:flex;gap:16px;flex-wrap:wrap}
 #map{flex:2;min-width:420px;height:460px;border:1px solid #d6dbe2;border-radius:8px;cursor:crosshair;background:#f0f3f7}
 .side{flex:1;min-width:300px;max-width:400px;display:flex;flex-direction:column;gap:10px}
-.verdict{font-size:13px;line-height:1.7}
+.verdict{font-size:15px;line-height:1.75}
 .verdict ul{padding-left:18px;margin:8px 0}
 .verdict li{margin-bottom:6px}
-.score{font-size:20px;font-weight:700;margin-bottom:4px}
-.score span{font-size:14px;color:#44505f;font-weight:400}
+.score{font-size:24px;font-weight:700;margin-bottom:4px}
+.score span{font-size:16px;color:#44505f;font-weight:400}
 .topbox{border:1px solid #e3e6ea;border-radius:8px;padding:10px 12px;background:#fbfcfe}
-.tophead{display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:6px}
-.tophead .hint{margin:0;font-size:11px}
-.mini{margin-left:auto;padding:2px 8px;font-size:11px;background:#1f2d3d;color:#fff;
+.tophead{display:flex;align-items:center;gap:8px;font-size:15px;margin-bottom:6px}
+.tophead .hint{margin:0;font-size:13px}
+.mini{margin-left:auto;padding:2px 8px;font-size:13px;background:#1f2d3d;color:#fff;
       border:0;border-radius:4px;cursor:pointer}
-.tsort{margin-left:6px;font-size:11px;padding:2px 4px;border:1px solid #c9d2de;border-radius:4px;background:#fff}
-.modelbox{margin-top:10px;border:1px solid #e3e6ea;border-radius:8px;padding:10px 12px;background:#fbfcfe;font-size:13px}
+.tsort{margin-left:6px;font-size:13px;padding:2px 4px;border:1px solid #c9d2de;border-radius:4px;background:#fff}
+.modelbox{margin-top:10px;border:1px solid #e3e6ea;border-radius:8px;padding:10px 12px;background:#fbfcfe;font-size:15px}
 .modelbox summary{cursor:pointer;font-weight:700;color:#1f2d3d}
-.mtab{border-collapse:collapse;margin-top:8px;width:100%;font-size:12px}
-.mtab th,.mtab td{border-bottom:1px solid #e8ebef;padding:4px 6px;text-align:left}
+.mtab{border-collapse:collapse;margin-top:8px;width:100%;font-size:14px}
+.mtab th,.mtab td{border-bottom:1px solid #e8ebef;padding:5px 6px;text-align:left}
 .mtab th{background:#f2f5f9;font-weight:600}
 .toplist{list-style:none;padding:0;margin:0;max-height:300px;overflow:auto}
-.toplist li{padding:6px 8px;border:1px solid #e6e9ee;border-radius:6px;margin-bottom:6px;
-            cursor:pointer;background:#fff;font-size:13px}
+.toplist li{padding:7px 9px;border:1px solid #e6e9ee;border-radius:6px;margin-bottom:6px;
+            cursor:pointer;background:#fff;font-size:15px}
 .toplist li:hover{background:#eef4ff;border-color:#b9cdf0}
 .toplist .rk{font-weight:700;color:#1f2d3d;margin-right:6px}
 .toplist .lv{margin-right:6px;font-weight:600}
-.toplist .sc{color:#44505f;font-size:12px}
-.toplist .meta{color:#6b7785;font-size:11px;margin-top:2px}
-.legend{font-size:12px;color:#5a6673;margin-top:10px}
+.toplist .sc{color:#44505f;font-size:14px}
+.toplist .meta{color:#6b7785;font-size:13px;margin-top:3px}
+.legend{font-size:14px;color:#5a6673;margin-top:10px}
 .legend i{margin-right:4px}
+.leaflet-popup-content{font-size:15px;line-height:1.65}
 """
 
 
@@ -95,7 +96,7 @@ def page(title, body, city=None, auto_refresh=False):
   <a href="/">总览</a>
   <a href="/stores">门店列表</a>
   <a href="/api/summary">API</a>
-</nav><span style="margin-left:auto;font-size:12px;color:#cfd8e3">
+</nav><span style="margin-left:auto;font-size:14px;color:#cfd8e3">
   数据时间：{data_time(city) if city else "—"} ｜ 候选点每 {REFRESH_SECONDS // 60} 分钟刷新
   ｜ 地图每 {PAGE_REFRESH_SECONDS // 60} 分钟重置
 </span></header><main>{body}</main></body></html>"""
@@ -266,7 +267,7 @@ if (typeof L === 'undefined') {
         : '';
       const modelLine = (d.model_prob === null || d.model_prob === undefined) ? ''
         : '<div class="hint">选址模型分 ' + (d.model_prob * 100).toFixed(0) +
-          '%' + modelMeta + '</div>';
+          '%（与已有门店位置的相似度，不是开店成功率）' + modelMeta + '</div>';
       const html =
         '<div class="score" style="color:' + d.colour + '">' + d.level +
         ' <span>' + (d.score * 100).toFixed(0) + ' 分</span></div>' +
@@ -382,6 +383,8 @@ if (typeof L === 'undefined') {
           </select>
           <button id="btnRefresh" class="mini">刷新</button>
         </div>
+        <p class="hint" style="margin:0 0 6px">分 = 需求/距离/竞争三项打分；Huff 份额 =
+          3km 内新店预计能抢到的需求占比；模型分 = 与已有门店位置的相似度（不是成功率）。</p>
         <ol id="toplist" class="toplist"><li class="hint">正在按当前数据计算…</li></ol>
         <p id="topsum" class="hint"></p>
         <p class="hint">点某一条 → 地图飞到该点并给出评估；每 {REFRESH_SECONDS // 60} 分钟按最新数据自动刷新。</p>

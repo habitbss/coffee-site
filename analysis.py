@@ -246,9 +246,8 @@ def try_plots(city, df, coffee, bbox, pivot, ranked):
     ax.scatter(coffee["lng"], coffee["lat"], s=6, alpha=0.6, c="#c0392b", label="咖啡门店")
     other = df[df["category"] != "咖啡"]
     if len(other):
-        ax.scatter(other.sample(min(len(other), 3000))["lng"],
-                   other.sample(min(len(other), 3000))["lat"],
-                   s=3, alpha=0.25, c="#2980b9", label="其他 POI")
+        s = other.sample(min(len(other), 3000))   # 只抽一次，经纬度必须来自同一批点
+        ax.scatter(s["lng"], s["lat"], s=3, alpha=0.25, c="#2980b9", label="其他 POI")
     ax.set_xlim(bbox["lng_min"], bbox["lng_max"])
     ax.set_ylim(bbox["lat_min"], bbox["lat_max"])
     ax.set_title(f"{city}：咖啡门店分布（{len(coffee)} 家）")
